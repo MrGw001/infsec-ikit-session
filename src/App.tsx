@@ -20,6 +20,7 @@ import {
   fetchSubjects,
 } from './services/firestoreService';
 import type { CatalogViewMode, HubMeta, NavTab, Subject, SubjectStatus } from './types';
+import { getAllNotesCountBySubject, getNotesForSubject } from './utils/notes';
 
 const VALID_TABS: NavTab[] = ['catalog', 'graph', 'about'];
 const VALID_STATUSES: Array<SubjectStatus | 'all'> = ['all', 'ready', 'in-progress', 'planned'];
@@ -47,15 +48,29 @@ function detectAdminRoute(): boolean {
   return host.startsWith('admin.') || path === '/admin' || path.startsWith('/admin/');
 }
 
-function detectSubjectIdFromPath(): string | null {
-  if (typeof window === 'undefined') return null;
+function detectSubjectRouteFromPath(): { subjectId: string | null; noteSlug: string | null } {
+  if (typeof window === 'undefined') return { subjectId: null, noteSlug: null };
   const path = stripBase(window.location.pathname);
-  const match = path.match(/^\/subject\/([^/?#]+)\/?$/i);
+  const match = path.match(/^\/subject\/([^/?#]+)(?:\/([^/?#]+))?\/?$/i);
   if (match && match[1]) {
-    return decodeURIComponent(match[1]);
+    let subjectId: string | null = null;
+    let noteSlug: string | null = null;
+    try {
+      subjectId = decodeURIComponent(match[1]);
+    } catch {
+      subjectId = match[1];
+    }
+    if (match[2]) {
+      try {
+        noteSlug = decodeURIComponent(match[2]);
+      } catch {
+        noteSlug = match[2];
+      }
+    }
+    return { subjectId, noteSlug };
   }
   const params = new URLSearchParams(window.location.search);
-  return params.get('subject');
+  return { subjectId: params.get('subject'), noteSlug: params.get('note') };
 }
 
 function readInitialUrlState() {
@@ -77,9 +92,9 @@ function readInitialUrlState() {
   const rawView = params.get('view');
   const view: CatalogViewMode = rawView === 'compact' ? 'compact' : 'index';
 
-  const subjectId = detectSubjectIdFromPath();
+  const { subjectId, noteSlug } = detectSubjectRouteFromPath();
 
-  return { tab, q, year, semester, status, view, subjectId };
+  return { tab, q, year, semester, status, view, subjectId, noteSlug };
 }
 
 export default function App() {
@@ -104,7 +119,10 @@ export default function App() {
   const [adminCheckLoading, setAdminCheckLoading] = useState(false);
 
   const [activeSubjectId, setActiveSubjectId] = useState<string | null>(initialUrl.subjectId);
+  const [activeNoteSlug, setActiveNoteSlug] = useState<string | null>(initialUrl.noteSlug);
   const [focusedGraphId, setFocusedGraphId] = useState<string | null>(initialUrl.subjectId);
+
+  const notesCounts = useMemo(() => getAllNotesCountBySubject(), []);
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -168,15 +186,27 @@ export default function App() {
     [activeSubjectId, subjects],
   );
 
+  const activeSubjectNotes = useMemo(
+    () => (activeSubjectId ? getNotesForSubject(activeSubjectId) : []),
+    [activeSubjectId],
+  );
+
+  const activeNote = useMemo(
+    () => (activeNoteSlug ? activeSubjectNotes.find((n) => n.slug === activeNoteSlug) ?? null : null),
+    [activeNoteSlug, activeSubjectNotes],
+  );
+
   useEffect(() => {
     if (isAdminRoute) {
       document.title = `Управление — ${hubMeta.wordmark}`;
+    } else if (activeSubject && activeNote) {
+      document.title = `${activeNote.title} — ${activeSubject.shortTitle} — ${hubMeta.wordmark}`;
     } else if (activeSubject) {
       document.title = `${activeSubject.title} — ${hubMeta.wordmark}`;
     } else {
       document.title = hubMeta.title || hubMeta.wordmark;
     }
-  }, [hubMeta.title, hubMeta.wordmark, isAdminRoute, activeSubject]);
+  }, [hubMeta.title, hubMeta.wordmark, isAdminRoute, activeSubject, activeNote]);
 
   // Sync with browser back/forward buttons
   useEffect(() => {
@@ -184,9 +214,12 @@ export default function App() {
       const nextAdmin = detectAdminRoute();
       setIsAdminRoute(nextAdmin);
       if (!nextAdmin) {
-        setActiveSubjectId(detectSubjectIdFromPath());
+        const route = detectSubjectRouteFromPath();
+        setActiveSubjectId(route.subjectId);
+        setActiveNoteSlug(route.noteSlug);
       } else {
         setActiveSubjectId(null);
+        setActiveNoteSlug(null);
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -196,12 +229,27 @@ export default function App() {
   const navigateToSubject = useCallback((subject: Subject) => {
     setIsAdminRoute(false);
     setActiveSubjectId(subject.id);
+    setActiveNoteSlug(null);
     window.history.pushState(null, '', withBase(`/subject/${encodeURIComponent(subject.id)}`));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const navigateToNoteSlug = useCallback(
+    (slug: string | null) => {
+      if (!activeSubjectId) return;
+      setActiveNoteSlug(slug);
+      const nextPath = slug
+        ? `/subject/${encodeURIComponent(activeSubjectId)}/${encodeURIComponent(slug)}`
+        : `/subject/${encodeURIComponent(activeSubjectId)}`;
+      window.history.pushState(null, '', withBase(nextPath));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [activeSubjectId],
+  );
+
   const closeSubjectPage = useCallback(() => {
     setActiveSubjectId(null);
+    setActiveNoteSlug(null);
     const params = new URLSearchParams();
     if (activeTab !== 'catalog') params.set('tab', activeTab);
     if (searchQuery.trim()) params.set('q', searchQuery.trim());
@@ -220,6 +268,7 @@ export default function App() {
       window.history.pushState(null, '', withBase('/admin'));
     }
     setActiveSubjectId(null);
+    setActiveNoteSlug(null);
     setIsAdminRoute(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
@@ -231,6 +280,7 @@ export default function App() {
     }
     setIsAdminRoute(false);
     setActiveSubjectId(null);
+    setActiveNoteSlug(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -247,6 +297,7 @@ export default function App() {
       if (selectedStatus !== 'all' && s.status !== selectedStatus) return false;
       if (!q) return true;
 
+      const subjectNotes = getNotesForSubject(s.id);
       const haystack = [
         s.title,
         s.shortTitle,
@@ -258,6 +309,7 @@ export default function App() {
         s.difficulty,
         s.assessment,
         ...s.topics,
+        ...subjectNotes.map((n) => `${n.title} ${n.frontmatter.tags.join(' ')} ${n.body}`),
       ]
         .join(' ')
         .toLowerCase();
@@ -325,6 +377,7 @@ export default function App() {
 
   const handleShowInGraph = (subjectId: string) => {
     setActiveSubjectId(null);
+    setActiveNoteSlug(null);
     setFocusedGraphId(subjectId);
     setIsAdminRoute(false);
     setActiveTab('graph');
@@ -332,11 +385,21 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleCopySubjectLink = async (subject: Subject) => {
-    const url = `${window.location.origin}${withBase(`/subject/${encodeURIComponent(subject.id)}`)}`;
+  const handleCopySubjectLink = async (
+    subject: Subject,
+    note?: { slug: string; title: string } | null,
+  ) => {
+    const path = note
+      ? `/subject/${encodeURIComponent(subject.id)}/${encodeURIComponent(note.slug)}`
+      : `/subject/${encodeURIComponent(subject.id)}`;
+    const url = `${window.location.origin}${withBase(path)}`;
     try {
       await navigator.clipboard.writeText(url);
-      notify(`Ссылка на «${subject.shortTitle}» скопирована`);
+      notify(
+        note
+          ? `Ссылка на заметку «${note.title}» скопирована`
+          : `Ссылка на «${subject.shortTitle}» скопирована`,
+      );
     } catch {
       notify('Не удалось скопировать ссылку');
     }
@@ -351,6 +414,7 @@ export default function App() {
         onSelectTab={(tab) => {
           setIsAdminRoute(false);
           setActiveSubjectId(null);
+          setActiveNoteSlug(null);
           setActiveTab(tab);
           const qs = tab !== 'catalog' ? `?tab=${tab}` : '';
           window.history.pushState(null, '', withBase(`/${qs}`));
@@ -388,6 +452,9 @@ export default function App() {
             <SubjectPage
               subject={activeSubject}
               allSubjects={subjects}
+              notes={activeSubjectNotes}
+              activeNoteSlug={activeNoteSlug}
+              onSelectNoteSlug={navigateToNoteSlug}
               onBack={closeSubjectPage}
               onSelectSubject={navigateToSubject}
               onShowInGraph={handleShowInGraph}
@@ -430,6 +497,7 @@ export default function App() {
             onShowInGraph={handleShowInGraph}
             onOpenAdmin={openAdmin}
             searchInputRef={searchInputRef}
+            notesCounts={notesCounts}
           />
         ) : activeTab === 'graph' ? (
           <DependencyGraphView
@@ -462,6 +530,7 @@ export default function App() {
               onClick={() => {
                 setIsAdminRoute(false);
                 setActiveSubjectId(null);
+                setActiveNoteSlug(null);
                 setActiveTab('about');
                 window.history.pushState(null, '', withBase('/?tab=about'));
                 window.scrollTo({ top: 0, behavior: 'smooth' });

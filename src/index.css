@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "katex/dist/katex.min.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
@@ -38,6 +39,25 @@
     outline: 1px solid #d89b3c;
     outline-offset: 2px;
   }
+}
+
+/* KaTeX dark charcoal typography polish */
+.katex {
+  color: #eceae3;
+  font-size: 1.04em;
+}
+
+.katex-display {
+  margin: 1.25rem 0;
+  padding: 0.75rem 0.5rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-top: 1px solid #1e1e1b;
+  border-bottom: 1px solid #1e1e1b;
+}
+
+.katex-display > .katex {
+  white-space: nowrap;
 }
 
 ::-webkit-scrollbar {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   sendEmailVerification,
   signInWithEmailAndPassword,
@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth';
 import {
   AlertCircle,
+  Copy,
   Download,
   ExternalLink,
   LogOut,
@@ -39,6 +40,8 @@ import {
   slugifyTitle,
   wouldCreateCycle,
 } from '../utils/graph';
+import { getNotesForSubject } from '../utils/notes';
+import { NoteViewer } from './NoteViewer';
 import { StatusLabel } from './StatusLabel';
 
 interface AdminPanelProps {
@@ -54,7 +57,180 @@ interface AdminPanelProps {
   onExitAdmin: () => void;
 }
 
-type AdminTab = 'subjects' | 'settings' | 'admins';
+type AdminTab = 'subjects' | 'draft' | 'settings' | 'admins' | 'guide';
+
+const DRAFT_SNIPPETS: { label: string; title: string; text: string }[] = [
+  {
+    label: 'Формула $$',
+    title: 'Блочная формула LaTeX',
+    text: '\n$$\n\\int_{a}^{b} f(x)\\,dx = F(b) - F(a)\n$$\n',
+  },
+  {
+    label: '$…$',
+    title: 'Строчная формула LaTeX',
+    text: '$x_1 + x_2$',
+  },
+  {
+    label: 'Таблица',
+    title: 'Вставить таблицу GFM',
+    text: '\n| Параметр | Обозначение | Единицы |\n| --- | --- | --- |\n| Значение | $X$ | — |\n',
+  },
+  {
+    label: 'Callout',
+    title: 'Вставить выноску Obsidian',
+    text: '\n> [!note] Важное замечание\n> Текст пояснения с формулой $E = mc^2$.\n',
+  },
+  {
+    label: '[[ссылка]]',
+    title: 'Внутренняя ссылка на заметку',
+    text: '[[Название заметки|подпись]]',
+  },
+  {
+    label: '![[чертеж]]',
+    title: 'Вставить изображение или чертеж',
+    text: '![[чертеж.png|480]]',
+  },
+  {
+    label: '==выделение==',
+    title: 'Маркер выделения',
+    text: '==ключевая мысль==',
+  },
+];
+
+const OBSIDIAN_SYNTAX_GUIDE: { syntax: string; result: string }[] = [
+  {
+    syntax: '$a^2 + b^2 = c^2$  и  $$\\sum_{i=1}^n i$$',
+    result: 'Строчные и вынесенные формулы LaTeX (рендерятся через KaTeX без потери исходного синтаксиса).',
+  },
+  {
+    syntax: '[[Лекция 2]]  ·  [[Лекция 2|второй лекции]]  ·  [[Лекция 2#Вывод]]',
+    result: 'Ссылки между заметками внутри одного предмета. На сайте автоматически появляются «Обратные ссылки».',
+  },
+  {
+    syntax: '![[чертеж.png]]  ·  ![[чертеж.png|480]]  ·  ![подпись](img/схема.svg)',
+    result: 'Картинки и чертежи из папки предмета (включая подпапку img/). По клику открывается просмотр во весь экран.',
+  },
+  {
+    syntax: '> [!note] Заголовок  ·  > [!warning]  ·  > [!tip]  ·  > [!example]',
+    result: 'Выноски Obsidian (callout). Работают и без заголовка, внутри можно писать формулы и ссылки.',
+  },
+  {
+    syntax: '==выделенный фрагмент==',
+    result: 'Аккуратное выделение важного определения или вывода.',
+  },
+];
+
+const SUBJECT_FIELD_GUIDE: {
+  field: string;
+  required: string;
+  limit: string;
+  advice: string;
+}[] = [
+  {
+    field: 'Название',
+    required: 'обяз.',
+    limit: 'до 120 симв.',
+    advice: 'Полное официальное название курса как в учебном плане или расписании (например, «Математический анализ»).',
+  },
+  {
+    field: 'Коротко (для графа)',
+    required: 'опц.',
+    limit: 'до 40 симв.',
+    advice: 'Короткое имя для прямоугольника на карте связей (до 15–20 символов, чтобы не обрезалось). Если оставить пустым — возьмется начало названия.',
+  },
+  {
+    field: 'Код',
+    required: 'обяз.',
+    limit: 'до 24 симв.',
+    advice: 'Единый префикс по блоку + номер семестра и предмета, например: МАТ-101, ИНФ-202, ФИЗ-301. По коду дисциплины сортируются внутри семестра.',
+  },
+  {
+    field: 'ID (slug)',
+    required: 'обяз.',
+    limit: 'до 64 симв.',
+    advice: 'Строчные латинские буквы, цифры и дефис (подставляется автоматически при вводе названия). Используется в адресе страницы /subject/<id> — после создания не меняется.',
+  },
+  {
+    field: 'Курс и Семестр',
+    required: 'обяз.',
+    limit: '1–6 / 1–12',
+    advice: 'Указывайте сквозной номер семестра: для 1 курса это 1 и 2, для 2 курса — 3 и 4, для 3 курса — 5 и 6 и так далее.',
+  },
+  {
+    field: 'Контроль',
+    required: 'обяз.',
+    limit: 'выбор',
+    advice: 'Один из трех вариантов: Экзамен, Зачет или Курсовая работа.',
+  },
+  {
+    field: 'Статус',
+    required: 'обяз.',
+    limit: 'выбор',
+    advice: '«Готово» — конспект и билеты полностью выложены; «В процессе» — часть лекций уже на Quartz, остальное дополняется; «В планах» — карточка заведена заранее.',
+  },
+  {
+    field: 'Преподаватель',
+    required: 'опц.',
+    limit: 'до 160 симв.',
+    advice: 'ФИО лектора и при необходимости семинариста через запятую. Поле участвует в поиске по каталогу.',
+  },
+  {
+    field: 'Сложность',
+    required: 'опц.',
+    limit: 'до 80 симв.',
+    advice: 'Пишется свободно своими словами (например, «6/10», «средне, много практики» или «просто, если сдавать вовремя»). Лучше кратко, чтобы строка в сводке оставалась ровной.',
+  },
+  {
+    field: 'Кратко о сдаче',
+    required: 'опц.',
+    limit: 'до 1000 симв.',
+    advice: 'Самое полезное для будущих потоков: есть ли автомат, формат экзамена (устный/письменный), сколько лаб или домашек нужно закрыть для допуска, на что обращает внимание преподаватель. Переносы строк сохраняются.',
+  },
+  {
+    field: 'Ссылка на Quartz',
+    required: 'опц.',
+    limit: 'https://…',
+    advice: 'Прямой адрес опубликованного сайта конспектов на GitHub Pages. Если оставить пустым, на странице будет пометка «Конспект еще не опубликован».',
+  },
+  {
+    field: 'Ссылка на екурсы',
+    required: 'опц.',
+    limit: 'https://…',
+    advice: 'Прямая ссылка на страницу дисциплины в системе екурсов.',
+  },
+  {
+    field: 'GitHub / Билеты',
+    required: 'опц.',
+    limit: 'https://…',
+    advice: 'Ссылка на исходный репозиторий предмета (для исправления опечаток) и отдельная ссылка на заметку с билетами или вопросами.',
+  },
+  {
+    field: 'Описание',
+    required: 'опц.',
+    limit: 'до 1000 симв.',
+    advice: '1–2 предложения о содержании курса. Показывается в общем списке и на странице-сводке.',
+  },
+  {
+    field: 'Темы',
+    required: 'опц.',
+    limit: 'до 25 шт.',
+    advice: 'Перечисляйте через запятую или с новой строки. По темам работает мгновенный поиск в индексе.',
+  },
+  {
+    field: 'Пререквизиты',
+    required: 'опц.',
+    limit: 'до 20 шт.',
+    advice: 'Отметьте предметы из прошлых семестров, которые реально нужны до этого курса. Они автоматически нарисуются стрелками на карте связей. Циклы (A → B → A) система заблокирует.',
+  },
+];
+
+const PUBLISH_CHECKLIST = [
+  'Создан отдельный репозиторий Quartz для предмета и проверена его публичная ссылка.',
+  'Указан единый код дисциплины, правильный курс и сквозной номер семестра.',
+  'Заполнено поле «Кратко о сдаче» (допуск, автомат, формат) — оно экономит больше всего времени перед сессией.',
+  'Отмечены реальные пререквизиты, чтобы на карте связей выстраивалась понятная цепочка.',
+  'Все ссылки начинаются с https:// и открываются без входа в ваш личный аккаунт GitHub.',
+];
 
 const ASSESSMENT_OPTIONS: AssessmentType[] = ['Экзамен', 'Зачет', 'Курсовая работа'];
 const STATUS_OPTIONS: { value: SubjectStatus; label: string }[] = [
@@ -145,6 +321,15 @@ export function AdminPanel({
   const [newAdminUid, setNewAdminUid] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
   const [adminFormError, setAdminFormError] = useState<string | null>(null);
+
+  // Local Markdown draft editor state (zero Firestore writes)
+  const [draftFileName, setDraftFileName] = useState('lecture-01.md');
+  const [draftTitle, setDraftTitle] = useState('');
+  const [draftOrder, setDraftOrder] = useState('');
+  const [draftTags, setDraftTags] = useState('');
+  const [draftSubjectId, setDraftSubjectId] = useState('');
+  const [draftBody, setDraftBody] = useState('');
+  const draftTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isSubdomainAdmin =
     typeof window !== 'undefined' &&
@@ -435,6 +620,75 @@ export function AdminPanel({
     onNotify('Резервная копия hub-backup.json скачана');
   };
 
+  const draftPreviewNotes = useMemo(
+    () => (draftSubjectId ? getNotesForSubject(draftSubjectId) : []),
+    [draftSubjectId],
+  );
+
+  const buildFullDraftMarkdown = () => {
+    const fmLines: string[] = [];
+    if (draftTitle.trim()) fmLines.push(`title: "${draftTitle.trim().replace(/"/g, '\\"')}"`);
+    if (draftOrder.trim() && Number.isFinite(Number(draftOrder.trim()))) {
+      fmLines.push(`order: ${Number(draftOrder.trim())}`);
+    }
+    const parsedTags = draftTags
+      .split(/[\s,]+/)
+      .map((t) => t.trim().replace(/^#/, ''))
+      .filter(Boolean);
+    if (parsedTags.length > 0) {
+      fmLines.push(`tags: [${parsedTags.join(', ')}]`);
+    }
+
+    if (fmLines.length === 0) return draftBody;
+    return `---\n${fmLines.join('\n')}\n---\n\n${draftBody}`;
+  };
+
+  const handleInsertSnippet = (snippet: string) => {
+    const textarea = draftTextareaRef.current;
+    if (!textarea) {
+      setDraftBody((prev) => `${prev}${snippet}`);
+      return;
+    }
+    const start = textarea.selectionStart ?? draftBody.length;
+    const end = textarea.selectionEnd ?? draftBody.length;
+    const next = `${draftBody.slice(0, start)}${snippet}${draftBody.slice(end)}`;
+    setDraftBody(next);
+    window.requestAnimationFrame(() => {
+      textarea.focus();
+      const pos = start + snippet.length;
+      textarea.setSelectionRange(pos, pos);
+    });
+  };
+
+  const handleCopyDraft = async () => {
+    try {
+      await navigator.clipboard.writeText(buildFullDraftMarkdown());
+      onNotify('Markdown скопирован в буфер обмена');
+    } catch {
+      onNotify('Не удалось скопировать текст');
+    }
+  };
+
+  const handleDownloadDraft = () => {
+    const rawName = draftFileName.trim() || 'note.md';
+    const safeName = rawName
+      .replace(/[\\/:*?"<>|]/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const finalName = safeName.toLowerCase().endsWith('.md') ? safeName : `${safeName}.md`;
+    const content = buildFullDraftMarkdown();
+    const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = finalName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onNotify(`Файл «${finalName}» скачан`);
+  };
+
   // Loading auth state
   if (!authReady || adminCheckLoading) {
     return (
@@ -626,11 +880,11 @@ export function AdminPanel({
       </section>
 
       {/* Tabs */}
-      <div className="flex items-center gap-7 border-b border-[#252522] font-mono text-xs">
+      <div className="flex items-center gap-7 overflow-x-auto border-b border-[#252522] font-mono text-xs">
         <button
           type="button"
           onClick={() => setTab('subjects')}
-          className={`pb-3 border-b-2 transition-colors cursor-pointer ${
+          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             tab === 'subjects'
               ? 'border-[#D89B3C] text-[#ECEAE3]'
               : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
@@ -640,8 +894,19 @@ export function AdminPanel({
         </button>
         <button
           type="button"
+          onClick={() => setTab('draft')}
+          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            tab === 'draft'
+              ? 'border-[#D89B3C] text-[#ECEAE3]'
+              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+          }`}
+        >
+          Черновик .md
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('settings')}
-          className={`pb-3 border-b-2 transition-colors cursor-pointer ${
+          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             tab === 'settings'
               ? 'border-[#D89B3C] text-[#ECEAE3]'
               : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
@@ -652,13 +917,24 @@ export function AdminPanel({
         <button
           type="button"
           onClick={() => setTab('admins')}
-          className={`pb-3 border-b-2 transition-colors cursor-pointer ${
+          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             tab === 'admins'
               ? 'border-[#D89B3C] text-[#ECEAE3]'
               : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
           }`}
         >
           Администраторы
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('guide')}
+          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            tab === 'guide'
+              ? 'border-[#D89B3C] text-[#ECEAE3]'
+              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+          }`}
+        >
+          Полезное
         </button>
       </div>
 
@@ -770,6 +1046,176 @@ export function AdminPanel({
               </table>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Tab: Черновик .md (локально, без записи в Firestore) */}
+      {tab === 'draft' && (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-[#252522] pb-4">
+            <div className="space-y-1">
+              <h2 className="text-lg font-medium text-[#ECEAE3]">Черновик заметки (.md)</h2>
+              <p className="text-xs leading-relaxed text-[#8F8D85] max-w-[66ch]">
+                Быстрая правка или черновик с живым предпросмотром формул и таблиц. Текст никуда не отправляется — скачайте файл и положите его в папку{' '}
+                <code className="font-mono text-[#ECEAE3]">
+                  notes/{draftSubjectId || '<id-предмета>'}/
+                </code>.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 font-mono text-xs shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyDraft}
+                className="inline-flex items-center gap-1.5 border border-[#3A3A35] px-3 py-1.5 text-[#ECEAE3] hover:border-[#D89B3C] transition-colors cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Копировать</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadDraft}
+                className="inline-flex items-center gap-1.5 bg-[#ECEAE3] px-3.5 py-1.5 font-medium text-[#0F0F0E] hover:bg-white transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Скачать .md</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Optional metadata bar */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div>
+              <label htmlFor="dr-file" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
+                Имя файла
+              </label>
+              <input
+                id="dr-file"
+                type="text"
+                value={draftFileName}
+                onChange={(e) => setDraftFileName(e.target.value)}
+                placeholder="lecture-01.md"
+                className="w-full border border-[#3A3A35] bg-[#141412] px-2.5 py-1.5 font-mono text-xs text-[#ECEAE3] focus:border-[#D89B3C] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="dr-title" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
+                title (опц.)
+              </label>
+              <input
+                id="dr-title"
+                type="text"
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                placeholder="Лекция 1. Введение"
+                className="w-full border border-[#3A3A35] bg-[#141412] px-2.5 py-1.5 text-xs text-[#ECEAE3] placeholder:text-[#5F5D57] focus:border-[#D89B3C] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="dr-order" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
+                order (опц.)
+              </label>
+              <input
+                id="dr-order"
+                type="number"
+                value={draftOrder}
+                onChange={(e) => setDraftOrder(e.target.value)}
+                placeholder="1"
+                className="w-full border border-[#3A3A35] bg-[#141412] px-2.5 py-1.5 font-mono text-xs text-[#ECEAE3] placeholder:text-[#5F5D57] focus:border-[#D89B3C] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="dr-tags" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
+                tags (через запятую)
+              </label>
+              <input
+                id="dr-tags"
+                type="text"
+                value={draftTags}
+                onChange={(e) => setDraftTags(e.target.value)}
+                placeholder="лекция, теоремы"
+                className="w-full border border-[#3A3A35] bg-[#141412] px-2.5 py-1.5 text-xs text-[#ECEAE3] placeholder:text-[#5F5D57] focus:border-[#D89B3C] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="dr-subj" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
+                Контекст предмета
+              </label>
+              <select
+                id="dr-subj"
+                value={draftSubjectId}
+                onChange={(e) => setDraftSubjectId(e.target.value)}
+                className="w-full border border-[#3A3A35] bg-[#141412] px-2 py-1.5 font-mono text-xs text-[#ECEAE3] focus:border-[#D89B3C] focus:outline-none"
+              >
+                <option value="">без привязки</option>
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} · {s.shortTitle}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Quick-insert Obsidian toolbar */}
+          <div className="flex flex-wrap items-center gap-1.5 border-y border-[#252522] py-2 font-mono text-[11px]">
+            <span className="text-[#5F5D57] mr-2">Вставить:</span>
+            {DRAFT_SNIPPETS.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                title={item.title}
+                onClick={() => handleInsertSnippet(item.text)}
+                className="border border-[#252522] bg-[#141412] px-2 py-1 text-[#8F8D85] hover:border-[#3A3A35] hover:text-[#ECEAE3] transition-colors cursor-pointer"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Split-pane editor and live preview */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+            <div className="flex flex-col space-y-1.5">
+              <span className="font-mono text-[11px] text-[#5F5D57]">Markdown / Obsidian</span>
+              <textarea
+                ref={draftTextareaRef}
+                value={draftBody}
+                onChange={(e) => setDraftBody(e.target.value)}
+                placeholder={'## Введение\n\nПишите конспект, формулы $x^2 + y^2 = r^2$, таблицы и ссылки [[Лекция 2]].'}
+                spellCheck
+                className="min-h-[420px] w-full flex-1 border border-[#3A3A35] bg-[#141412] p-4 font-mono text-[13px] leading-relaxed text-[#ECEAE3] placeholder:text-[#5F5D57] focus:border-[#D89B3C] focus:outline-none resize-y"
+              />
+            </div>
+
+            <div className="flex flex-col space-y-1.5 min-w-0">
+              <span className="font-mono text-[11px] text-[#5F5D57]">Предпросмотр</span>
+              <div className="min-h-[420px] max-h-[680px] overflow-y-auto border border-[#252522] bg-[#0F0F0E] px-5 py-4">
+                {draftBody.trim() ? (
+                  <>
+                    {draftTitle.trim() && (
+                      <h1 className="mb-4 border-b border-[#252522] pb-2 text-2xl font-medium text-[#ECEAE3]">
+                        {draftTitle.trim()}
+                      </h1>
+                    )}
+                    <NoteViewer
+                      markdownBody={draftBody}
+                      subjectId={draftSubjectId || 'draft'}
+                      currentNotePath={`/notes/${draftSubjectId || 'draft'}/${draftFileName || 'note.md'}`}
+                      subjectNotes={draftPreviewNotes}
+                    />
+                  </>
+                ) : (
+                  <p className="py-12 font-mono text-xs text-[#5F5D57]">
+                    Начните вводить текст слева, чтобы увидеть оформление, формулы и таблицы.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -951,6 +1397,124 @@ export function AdminPanel({
               ))
             )}
           </div>
+        </div>
+      )}
+
+      {/* Tab 4: Полезное — памятка по заполнению */}
+      {tab === 'guide' && (
+        <div className="space-y-10 max-w-4xl">
+          <section className="space-y-2 border-b border-[#252522] pb-5">
+            <h2 className="text-xl font-medium text-[#ECEAE3]">
+              Памятка по заполнению предмета
+            </h2>
+            <p className="text-sm leading-relaxed text-[#8F8D85] max-w-[65ch]">
+              Короткий справочник по полям карточки дисциплины, чтобы весь архив выглядел единообразно и оставался понятным следующим потокам.
+            </p>
+          </section>
+
+          <section className="space-y-3">
+            <h3 className="font-mono text-xs text-[#D89B3C]">Поля карточки</h3>
+            <div className="divide-y divide-[#1E1E1B] border-y border-[#252522]">
+              {SUBJECT_FIELD_GUIDE.map((item) => (
+                <div
+                  key={item.field}
+                  className="grid grid-cols-1 md:grid-cols-12 gap-x-6 gap-y-1.5 py-3.5 items-baseline"
+                >
+                  <div className="md:col-span-3 space-y-0.5">
+                    <p className="text-sm font-medium text-[#ECEAE3]">{item.field}</p>
+                    <p className="font-mono text-[11px] text-[#5F5D57]">
+                      {item.required} · {item.limit}
+                    </p>
+                  </div>
+                  <p className="md:col-span-9 text-sm leading-relaxed text-[#8F8D85]">
+                    {item.advice}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="space-y-3 border-t border-[#252522] pt-6">
+            <h3 className="font-mono text-xs text-[#8F8D85]">
+              Быстрый чек-лист перед сохранением
+            </h3>
+            <ul className="space-y-2.5 text-sm leading-relaxed text-[#ECEAE3]">
+              {PUBLISH_CHECKLIST.map((line, idx) => (
+                <li key={idx} className="flex items-baseline gap-3">
+                  <span className="font-mono text-xs tabular-nums text-[#D89B3C] shrink-0">
+                    {String(idx + 1).padStart(2, '0')}.
+                  </span>
+                  <span className="text-[#8F8D85]">{line}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section className="space-y-4 border-t border-[#252522] pt-8">
+            <div className="space-y-1.5">
+              <h2 className="text-xl font-medium text-[#ECEAE3]">
+                Конспекты из Obsidian (в этом же репозитории)
+              </h2>
+              <p className="text-sm leading-relaxed text-[#8F8D85] max-w-[68ch]">
+                Quartz больше не обязателен: исходные <code className="font-mono text-[#ECEAE3]">.md</code> файлы лежат прямо в папке <code className="font-mono text-[#ECEAE3]">notes/</code> этого же репозитория, открываются как обычное хранилище Obsidian и автоматически публикуются на сайте в общем дизайне.
+              </p>
+            </div>
+
+            <div className="border border-[#252522] bg-[#141412] p-4 font-mono text-xs leading-relaxed text-[#8F8D85] space-y-1 max-w-xl">
+              <p className="text-[#ECEAE3]">notes/</p>
+              <p className="pl-4 text-[#ECEAE3]">&lt;id-предмета&gt;/</p>
+              <p className="pl-8">01 Лекция — Введение.md</p>
+              <p className="pl-8">02 Теоремы и примеры.md</p>
+              <p className="pl-8">img/</p>
+              <p className="pl-12">чертеж-01.png</p>
+            </div>
+
+            <div className="divide-y divide-[#1E1E1B] border-y border-[#252522]">
+              {OBSIDIAN_SYNTAX_GUIDE.map((item) => (
+                <div
+                  key={item.syntax}
+                  className="grid grid-cols-1 md:grid-cols-12 gap-x-6 gap-y-1.5 py-3.5 items-baseline"
+                >
+                  <code className="md:col-span-5 font-mono text-xs text-[#ECEAE3] break-words">
+                    {item.syntax}
+                  </code>
+                  <p className="md:col-span-7 text-sm leading-relaxed text-[#8F8D85]">
+                    {item.result}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="space-y-2 text-sm leading-relaxed text-[#8F8D85] max-w-[68ch]">
+              <h3 className="font-mono text-xs text-[#D89B3C]">Необязательный заголовок (YAML frontmatter)</h3>
+              <pre className="border border-[#252522] bg-[#141412] p-3.5 font-mono text-xs text-[#ECEAE3] overflow-x-auto">
+{`---
+title: Лекция 1. Предел последовательности
+order: 1
+tags: [лекция, пределы]
+aliases: [Лекция 1]
+date: 2026-09-05
+---`}
+              </pre>
+              <p className="text-xs text-[#5F5D57]">
+                Поле <code className="font-mono text-[#8F8D85]">order</code> задает порядок в списке конспектов, а <code className="font-mono text-[#8F8D85]">aliases</code> позволяет ссылаться на заметку короткими именами через <code className="font-mono text-[#8F8D85]">[[Лекция 1]]</code>.
+              </p>
+            </div>
+
+            <div className="space-y-2 text-sm leading-relaxed text-[#8F8D85] max-w-[68ch]">
+              <h3 className="font-mono text-xs text-[#8F8D85]">Удобный рабочий процесс</h3>
+              <p>
+                Откройте папку <code className="font-mono text-[#ECEAE3]">notes/</code> как Vault в Obsidian, поставьте плагин <span className="text-[#ECEAE3]">Obsidian Git</span> — после пуша в GitHub сайт сам пересоберется. Если нужно быстро набросать текст без Obsidian, используйте вкладку <span className="text-[#ECEAE3]">«Черновик .md»</span> рядом.
+              </p>
+            </div>
+          </section>
+
+          <section className="space-y-2 border-t border-[#252522] pt-6 text-sm leading-relaxed text-[#8F8D85]">
+            <h3 className="font-mono text-xs text-[#8F8D85]">Резервная копия и домены</h3>
+            <p>
+              Периодически нажимайте <span className="text-[#ECEAE3]">«Экспорт JSON»</span> вверху панели управления — скачается полный снимок настроек и всех дисциплин. Если вы откроете админку на новом домене или поддомене <code className="font-mono text-[#ECEAE3]">admin.*</code>, не забудьте добавить его в <code className="font-mono text-[#ECEAE3]">Firebase Console → Authentication → Settings → Authorized domains</code>.
+            </p>
+          </section>
         </div>
       )}
 

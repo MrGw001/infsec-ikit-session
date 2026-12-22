@@ -1,5 +1,5 @@
 import { useMemo, type RefObject } from 'react';
-import { ArrowUpRight, GitFork, RotateCcw, Search, X } from 'lucide-react';
+import { GitFork, RotateCcw, Search, X } from 'lucide-react';
 import type { CatalogViewMode, HubMeta, Subject, SubjectStatus } from '../types';
 import { formatDateRu, pluralSubjects, pluralTopics } from '../utils/graph';
 import { StatusLabel } from './StatusLabel';
@@ -24,6 +24,7 @@ interface CatalogViewProps {
   onShowInGraph: (subjectId: string) => void;
   onOpenAdmin: () => void;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  notesCounts?: Map<string, number>;
 }
 
 const STATUS_OPTIONS: { value: SubjectStatus | 'all'; label: string }[] = [
@@ -53,6 +54,7 @@ export function CatalogView({
   onShowInGraph,
   onOpenAdmin,
   searchInputRef,
+  notesCounts,
 }: CatalogViewProps) {
   const stats = useMemo(() => {
     const total = allSubjects.length;
@@ -428,19 +430,12 @@ export function CatalogView({
                                 </div>
 
                                 <div className="md:col-span-2 flex items-center md:flex-col md:items-end justify-start gap-2 font-mono text-xs">
-                                  {subject.quartzUrl ? (
-                                    <a
-                                      href={subject.quartzUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="inline-flex items-center gap-1 text-[#ECEAE3] hover:text-[#D89B3C] transition-colors whitespace-nowrap"
-                                    >
-                                      <span>Quartz</span>
-                                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                                    </a>
+                                  {(notesCounts?.get(subject.id) ?? 0) > 0 ? (
+                                    <span className="inline-flex items-center gap-1 text-[#ECEAE3] tabular-nums whitespace-nowrap">
+                                      <span>консп.: {notesCounts?.get(subject.id)}</span>
+                                    </span>
                                   ) : (
-                                    <span className="text-[#5F5D57]">нет ссылки</span>
+                                    <span className="text-[#5F5D57]">нет конспектов</span>
                                   )}
                                   <button
                                     type="button"
@@ -493,17 +488,10 @@ export function CatalogView({
                                       {formatDateRu(subject.updatedAt)}
                                     </td>
                                     <td className="py-2.5 text-right font-mono text-xs whitespace-nowrap">
-                                      {subject.quartzUrl ? (
-                                        <a
-                                          href={subject.quartzUrl}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          onClick={(e) => e.stopPropagation()}
-                                          className="inline-flex items-center gap-0.5 text-[#ECEAE3] hover:text-[#D89B3C]"
-                                        >
-                                          <span>Quartz</span>
-                                          <ArrowUpRight className="w-3 h-3" />
-                                        </a>
+                                      {(notesCounts?.get(subject.id) ?? 0) > 0 ? (
+                                        <span className="text-[#ECEAE3] tabular-nums">
+                                          консп.: {notesCounts?.get(subject.id)}
+                                        </span>
                                       ) : (
                                         <span className="text-[#5F5D57]">—</span>
                                       )}

@@ -60,6 +60,87 @@
   white-space: nowrap;
 }
 
+/* Syntax highlighting for fenced code blocks (LaTeX, Python, JSON, Bash, etc.) */
+.hljs {
+  color: #eceae3;
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: #5f5d57;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-meta,
+.hljs-meta .hljs-keyword,
+.hljs-doctag {
+  color: #d89b3c;
+}
+
+.hljs-string,
+.hljs-meta .hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: #6eb387;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: #c9a96e;
+}
+
+.hljs-title,
+.hljs-title\.function_,
+.hljs-title\.class_,
+.hljs-section {
+  color: #e6c280;
+}
+
+.hljs-built_in,
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-tag,
+.hljs-name,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: #9ebfd6;
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-params {
+  color: #dcd9d0;
+}
+
+.hljs-formula {
+  color: #9ebfd6;
+}
+
+.hljs-operator,
+.hljs-punctuation {
+  color: #8f8d85;
+}
+
+.hljs-deletion {
+  color: #e07a5f;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;

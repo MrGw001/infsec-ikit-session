@@ -434,9 +434,9 @@ export function CatalogView({
                                 </div>
 
                                 <div className="md:col-span-2 flex items-center md:flex-col md:items-end justify-start gap-2 font-mono text-xs">
-                                  {(notesCounts?.get(subject.id) ?? 0) > 0 ? (
+                                  {(notesCounts?.get(subject.id.trim().normalize('NFC').toLowerCase()) ?? 0) > 0 ? (
                                     <span className="inline-flex items-center gap-1 text-[#ECEAE3] tabular-nums whitespace-nowrap">
-                                      <span>консп.: {notesCounts?.get(subject.id)}</span>
+                                      <span>консп.: {notesCounts?.get(subject.id.trim().normalize('NFC').toLowerCase())}</span>
                                     </span>
                                   ) : (
                                     <span className="text-[#5F5D57]">нет конспектов</span>
@@ -492,9 +492,9 @@ export function CatalogView({
                                       {formatDateRu(subject.updatedAt)}
                                     </td>
                                     <td className="py-2.5 text-right font-mono text-xs whitespace-nowrap">
-                                      {(notesCounts?.get(subject.id) ?? 0) > 0 ? (
+                                      {(notesCounts?.get(subject.id.trim().normalize('NFC').toLowerCase()) ?? 0) > 0 ? (
                                         <span className="text-[#ECEAE3] tabular-nums">
-                                          консп.: {notesCounts?.get(subject.id)}
+                                          консп.: {notesCounts?.get(subject.id.trim().normalize('NFC').toLowerCase())}
                                         </span>
                                       ) : (
                                         <span className="text-[#5F5D57]">—</span>

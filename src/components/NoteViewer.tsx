@@ -4,16 +4,42 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
+import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import bash from 'highlight.js/lib/languages/bash';
+import c from 'highlight.js/lib/languages/c';
+import cpp from 'highlight.js/lib/languages/cpp';
+import csharp from 'highlight.js/lib/languages/csharp';
+import css from 'highlight.js/lib/languages/css';
+import diff from 'highlight.js/lib/languages/diff';
+import go from 'highlight.js/lib/languages/go';
+import java from 'highlight.js/lib/languages/java';
+import javascript from 'highlight.js/lib/languages/javascript';
+import json from 'highlight.js/lib/languages/json';
+import latex from 'highlight.js/lib/languages/latex';
+import markdown from 'highlight.js/lib/languages/markdown';
+import matlab from 'highlight.js/lib/languages/matlab';
+import php from 'highlight.js/lib/languages/php';
+import plaintext from 'highlight.js/lib/languages/plaintext';
+import python from 'highlight.js/lib/languages/python';
+import r from 'highlight.js/lib/languages/r';
+import rust from 'highlight.js/lib/languages/rust';
+import shell from 'highlight.js/lib/languages/shell';
+import sql from 'highlight.js/lib/languages/sql';
+import typescript from 'highlight.js/lib/languages/typescript';
+import xml from 'highlight.js/lib/languages/xml';
+import yaml from 'highlight.js/lib/languages/yaml';
 import {
   AlertTriangle,
   BookOpen,
   Check,
+  ChevronRight,
   Copy,
   ExternalLink,
   HelpCircle,
@@ -27,6 +53,48 @@ import {
   slugifyHeading,
   type SubjectNote,
 } from '../utils/notes';
+
+const HIGHLIGHT_OPTIONS = {
+  detect: false,
+  plainText: ['text', 'txt', 'plaintext'],
+  languages: {
+    latex,
+    python,
+    json,
+    bash,
+    shell,
+    javascript,
+    typescript,
+    c,
+    cpp,
+    csharp,
+    java,
+    go,
+    rust,
+    sql,
+    yaml,
+    xml,
+    css,
+    markdown,
+    diff,
+    matlab,
+    r,
+    php,
+    plaintext,
+  },
+  aliases: {
+    latex: ['tex'],
+    python: ['py'],
+    bash: ['sh', 'zsh'],
+    javascript: ['js', 'jsx'],
+    typescript: ['ts', 'tsx'],
+    cpp: ['c++', 'cc', 'hpp'],
+    csharp: ['cs'],
+    xml: ['html', 'svg'],
+    yaml: ['yml'],
+    markdown: ['md'],
+  },
+};
 
 interface NoteViewerProps {
   markdownBody: string;
@@ -58,27 +126,39 @@ const CALLOUT_STYLES: Record<
 };
 
 /**
- * Safely splits plain string nodes containing `==highlight==` into <mark> elements.
+ * Safely splits plain string nodes containing `==highlight==` or `<kbd>...</kbd>`
+ * into styled React elements without using raw HTML injection.
  */
 function highlightChildren(children: ReactNode): ReactNode {
   return Children.map(children, (child) => {
-    if (typeof child === 'string' && child.includes('==')) {
-      const parts = child.split(/(==[^=\n]+==)/g);
-      return parts.map((part, idx) => {
-        if (part.startsWith('==') && part.endsWith('==') && part.length > 4) {
-          return (
-            <mark
-              key={idx}
-              className="bg-[#D89B3C]/20 text-[#ECEAE3] px-0.5"
-            >
-              {part.slice(2, -2)}
-            </mark>
-          );
-        }
-        return part;
-      });
-    }
-    return child;
+    if (typeof child !== 'string') return child;
+    if (!child.includes('==') && !/<kbd>/i.test(child)) return child;
+
+    const parts = child.split(/(==[^=\n]+==|<kbd>[^<\n]+<\/kbd>)/gi);
+    return parts.map((part, idx) => {
+      if (part.startsWith('==') && part.endsWith('==') && part.length > 4) {
+        return (
+          <mark
+            key={idx}
+            className="bg-[#D89B3C]/20 text-[#ECEAE3] px-0.5"
+          >
+            {part.slice(2, -2)}
+          </mark>
+        );
+      }
+      const kbdMatch = part.match(/^<kbd>([^<\n]+)<\/kbd>$/i);
+      if (kbdMatch) {
+        return (
+          <kbd
+            key={idx}
+            className="inline-block border border-[#3A3A35] border-b-2 bg-[#161614] px-1.5 py-[1px] font-mono text-[11.5px] leading-tight text-[#ECEAE3]"
+          >
+            {kbdMatch[1]}
+          </kbd>
+        );
+      }
+      return part;
+    });
   });
 }
 
@@ -119,7 +199,6 @@ function parseCalloutFromParagraph(children: ReactNode): ParsedCallout | null {
     if (match[3].length > 0) bodyChildren.push(match[3]);
     bodyChildren.push(...arr.slice(1));
   } else if (arr.length > 1) {
-    // Remaining children may start with a newline or <br /> after the callout title
     const rest = arr.slice(1);
     const next = rest[0];
     if (typeof next === 'string' && next.startsWith('\n')) {
@@ -128,15 +207,126 @@ function parseCalloutFromParagraph(children: ReactNode): ParsedCallout | null {
       bodyChildren.push(...rest.slice(1));
     } else if (isValidElement(next) && next.type === 'br') {
       bodyChildren.push(...rest.slice(1));
-    } else if (!customTitle) {
-      // No newline — remaining children continue the first line
-      bodyChildren.push(...rest);
     } else {
       bodyChildren.push(...rest);
     }
   }
 
   return { kind, customTitle, bodyChildren };
+}
+
+type MarkdownSegment =
+  | { type: 'markdown'; content: string }
+  | { type: 'details'; summary: string; body: string };
+
+/**
+ * Safely extracts top-level `<details><summary>...</summary>...</details>` blocks
+ * outside of fenced code blocks so inner Markdown renders cleanly without rehype-raw.
+ */
+function splitDetailsBlocks(markdown: string): MarkdownSegment[] {
+  const lines = markdown.split('\n');
+  const segments: MarkdownSegment[] = [];
+  let mdBuffer: string[] = [];
+  let inFence = false;
+  let fenceMarker = '';
+  let i = 0;
+
+  const flushMd = () => {
+    const text = mdBuffer.join('\n');
+    if (text.trim().length > 0) {
+      segments.push({ type: 'markdown', content: text });
+    }
+    mdBuffer = [];
+  };
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(```+|~~~+)/);
+    if (fenceMatch) {
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = fenceMatch[1][0];
+      } else if (fenceMatch[1][0] === fenceMarker) {
+        inFence = false;
+        fenceMarker = '';
+      }
+      mdBuffer.push(line);
+      i += 1;
+      continue;
+    }
+
+    if (!inFence && /^\s*<details(?:\s+open)?>\s*$/i.test(line)) {
+      // Find matching closing </details> outside fences
+      let depth = 1;
+      let j = i + 1;
+      let innerFence = false;
+      let innerMarker = '';
+      let foundClose = -1;
+
+      while (j < lines.length) {
+        const innerLine = lines[j];
+        const innerFenceMatch = innerLine.match(/^\s*(```+|~~~+)/);
+        if (innerFenceMatch) {
+          if (!innerFence) {
+            innerFence = true;
+            innerMarker = innerFenceMatch[1][0];
+          } else if (innerFenceMatch[1][0] === innerMarker) {
+            innerFence = false;
+            innerMarker = '';
+          }
+        } else if (!innerFence) {
+          if (/^\s*<details(?:\s+open)?>\s*$/i.test(innerLine)) {
+            depth += 1;
+          } else if (/^\s*<\/details>\s*$/i.test(innerLine)) {
+            depth -= 1;
+            if (depth === 0) {
+              foundClose = j;
+              break;
+            }
+          }
+        }
+        j += 1;
+      }
+
+      if (foundClose !== -1) {
+        flushMd();
+        const innerLines = lines.slice(i + 1, foundClose);
+        let summary = 'Подробнее';
+        let bodyStart = 0;
+
+        for (let k = 0; k < innerLines.length; k += 1) {
+          const sumMatch = innerLines[k].match(/^\s*<summary>(.*?)<\/summary>\s*$/i);
+          if (sumMatch) {
+            summary = sumMatch[1].trim() || summary;
+            bodyStart = k + 1;
+            break;
+          }
+          if (innerLines[k].trim() !== '') break;
+        }
+
+        segments.push({
+          type: 'details',
+          summary,
+          body: innerLines.slice(bodyStart).join('\n').trim(),
+        });
+        i = foundClose + 1;
+        continue;
+      }
+    }
+
+    mdBuffer.push(line);
+    i += 1;
+  }
+
+  flushMd();
+  return segments;
+}
+
+function getTableAlignClass(style?: CSSProperties): string {
+  const align = style?.textAlign;
+  if (align === 'center') return 'text-center';
+  if (align === 'right') return 'text-right';
+  return 'text-left';
 }
 
 function CodeBlock({
@@ -190,6 +380,66 @@ function CodeBlock({
   );
 }
 
+function SafeImage({
+  src,
+  alt,
+  title,
+  maxWidth,
+  onOpenLightbox,
+}: {
+  src: string;
+  alt: string;
+  title?: string;
+  maxWidth?: number;
+  onOpenLightbox: (payload: { src: string; alt: string }) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <figure className="my-5 flex items-start gap-3 border border-dashed border-[#3A3A35] bg-[#141412] px-4 py-3 text-xs text-[#8F8D85]">
+        <ImageOff className="mt-0.5 w-4 h-4 shrink-0 text-[#5F5D57]" aria-hidden="true" />
+        <div className="min-w-0 space-y-1">
+          <p className="text-[#DCD9D0] break-words">
+            {alt || 'Не удалось загрузить изображение'}
+          </p>
+          <p className="font-mono text-[11px] text-[#5F5D57] break-all">
+            {src}
+          </p>
+        </div>
+      </figure>
+    );
+  }
+
+  return (
+    <figure className="my-6 space-y-2">
+      <button
+        type="button"
+        title={title}
+        onClick={() => onOpenLightbox({ src, alt })}
+        className="block max-w-full border border-[#252522] bg-[#121210] p-1 hover:border-[#3A3A35] transition-colors cursor-zoom-in"
+        style={maxWidth ? { width: `min(100%, ${maxWidth}px)` } : undefined}
+      >
+        <img
+          src={src}
+          alt={alt}
+          title={title}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="block max-w-full h-auto"
+        />
+      </button>
+      {(alt || title) && (
+        <figcaption className="font-mono text-[11px] text-[#5F5D57]">
+          {alt || title}
+          {alt && title && title !== alt ? ` · ${title}` : ''}
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
 export function NoteViewer({
   markdownBody,
   subjectId,
@@ -204,6 +454,8 @@ export function NoteViewer({
     () => preprocessObsidianMarkdown(markdownBody, subjectId, currentNotePath, subjectNotes),
     [markdownBody, subjectId, currentNotePath, subjectNotes],
   );
+
+  const segments = useMemo(() => splitDetailsBlocks(processed), [processed]);
 
   // Reset heading deduplication map before each render pass
   headingCountsRef.current = new Map();
@@ -258,10 +510,25 @@ export function NoteViewer({
         {highlightChildren(children)}
       </h4>
     ),
+    h5: ({ children }) => (
+      <h5 className="mt-4 mb-1.5 font-mono text-xs font-medium uppercase tracking-[0.06em] text-[#DCD9D0]">
+        {highlightChildren(children)}
+      </h5>
+    ),
+    h6: ({ children }) => (
+      <h6 className="mt-4 mb-1.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-[#8F8D85]">
+        {highlightChildren(children)}
+      </h6>
+    ),
     p: ({ children }) => (
       <p className="my-3.5 text-[15px] leading-[1.72] text-[#DCD9D0] max-w-[74ch]">
         {highlightChildren(children)}
       </p>
+    ),
+    del: ({ children }) => (
+      <del className="line-through decoration-[#5F5D57] text-[#8F8D85]">
+        {highlightChildren(children)}
+      </del>
     ),
     ul: ({ children, className }) => {
       const isTask = className?.includes('contains-task-list');
@@ -280,13 +547,14 @@ export function NoteViewer({
         {children}
       </ol>
     ),
-    li: ({ children, className }) => (
+    li: ({ id, children, className }) => (
       <li
-        className={
+        id={id}
+        className={`${id ? 'scroll-mt-20 ' : ''}${
           className?.includes('task-list-item')
             ? 'flex items-baseline gap-2.5 list-none'
             : ''
-        }
+        }`}
       >
         {highlightChildren(children)}
       </li>
@@ -310,7 +578,6 @@ export function NoteViewer({
     ),
     em: ({ children }) => <em className="italic text-[#DCD9D0]">{children}</em>,
     blockquote: ({ children }) => {
-      // Detect Obsidian callout: `> [!note] Optional title`
       const childArray = Children.toArray(children).filter(
         (c) => !(typeof c === 'string' && c.trim() === ''),
       );
@@ -346,10 +613,27 @@ export function NoteViewer({
       }
 
       return (
-        <blockquote className="my-5 border border-[#252522] bg-[#121210] px-4 py-2.5 text-[#A6A39B] [&>p]:my-1.5">
+        <blockquote className="my-5 border border-[#252522] bg-[#121210] px-4 py-2.5 text-[#A6A39B] [&>p]:my-1.5 [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-l-[#3A3A35] [&_blockquote]:bg-[#161614]">
           {children}
         </blockquote>
       );
+    },
+    section: ({ children, className, ...props }) => {
+      const isFootnotes =
+        className?.includes('footnotes') ||
+        'data-footnotes' in (props as Record<string, unknown>);
+      if (isFootnotes) {
+        return (
+          <section
+            className="mt-10 border-t border-[#252522] pt-5 text-xs text-[#8F8D85] [&>h2]:sr-only [&_ol]:my-0 [&_ol]:space-y-2 [&_p]:my-0 [&_p]:inline [&_p]:text-xs [&_p]:text-[#8F8D85]"
+            aria-label="Сноски"
+          >
+            <p className="mb-3 font-mono text-[11px] text-[#5F5D57]">Сноски</p>
+            {children}
+          </section>
+        );
+      }
+      return <section className={className}>{children}</section>;
     },
     table: ({ children }) => (
       <div className="my-6 overflow-x-auto border-y border-[#252522]">
@@ -366,13 +650,19 @@ export function NoteViewer({
     tbody: ({ children }) => (
       <tbody className="divide-y divide-[#1E1E1B]">{children}</tbody>
     ),
-    th: ({ children }) => (
-      <th className="py-2.5 px-3 font-medium text-[#ECEAE3] whitespace-nowrap">
+    th: ({ children, style }) => (
+      <th
+        style={style}
+        className={`py-2.5 px-3 font-medium text-[#ECEAE3] whitespace-nowrap ${getTableAlignClass(style)}`}
+      >
         {highlightChildren(children)}
       </th>
     ),
-    td: ({ children }) => (
-      <td className="py-2.5 px-3 text-[#DCD9D0] align-top">
+    td: ({ children, style }) => (
+      <td
+        style={style}
+        className={`py-2.5 px-3 text-[#DCD9D0] align-top ${getTableAlignClass(style)}`}
+      >
         {highlightChildren(children)}
       </td>
     ),
@@ -388,11 +678,14 @@ export function NoteViewer({
       return <pre className="my-5 overflow-x-auto border border-[#252522] bg-[#141412] p-4 font-mono text-xs">{children}</pre>;
     },
     code: ({ children }) => (
-      <code className="border border-[#252522] bg-[#161614] px-1 py-0.5 font-mono text-[13px] text-[#ECEAE3]">
+      <code className="border border-[#252522] bg-[#161614] px-1 py-0.5 font-mono text-[13px] text-[#ECEAE3] break-words [overflow-wrap:anywhere]">
         {children}
       </code>
     ),
-    a: ({ href, children }) => {
+    sup: ({ children }) => (
+      <sup className="ml-0.5 font-mono text-[10px] text-[#D89B3C]">{children}</sup>
+    ),
+    a: ({ id, href, title, children }) => {
       const url = href ?? '';
 
       // Internal resolved Obsidian wikilink
@@ -403,6 +696,7 @@ export function NoteViewer({
         return (
           <button
             type="button"
+            title={title}
             onClick={() => onNavigateNote?.(targetSlug, headingId)}
             className="text-[#D89B3C] underline decoration-[#D89B3C]/50 underline-offset-4 hover:text-[#ECEAE3] hover:decoration-[#ECEAE3] transition-colors cursor-pointer"
           >
@@ -424,12 +718,14 @@ export function NoteViewer({
         );
       }
 
-      // Same-note heading anchor
+      // Same-note heading or footnote anchor
       if (url.startsWith('#')) {
         return (
           <a
+            id={id}
             href={url}
-            className="text-[#D89B3C] underline decoration-[#D89B3C]/50 underline-offset-4 hover:text-[#ECEAE3]"
+            title={title}
+            className={`${id ? 'scroll-mt-20 ' : ''}text-[#D89B3C] underline decoration-[#D89B3C]/50 underline-offset-4 hover:text-[#ECEAE3]`}
           >
             {children}
           </a>
@@ -438,17 +734,19 @@ export function NoteViewer({
 
       return (
         <a
+          id={id}
           href={url}
+          title={title}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-baseline gap-1 text-[#ECEAE3] underline decoration-[#5F5D57] underline-offset-4 hover:text-[#D89B3C] hover:decoration-[#D89B3C] transition-colors"
+          className="inline-flex items-baseline gap-1 text-[#ECEAE3] underline decoration-[#5F5D57] underline-offset-4 hover:text-[#D89B3C] hover:decoration-[#D89B3C] transition-colors break-words"
         >
           <span>{children}</span>
           <ExternalLink className="w-3 h-3 shrink-0 self-center text-[#8F8D85]" aria-hidden="true" />
         </a>
       );
     },
-    img: ({ src, alt }) => {
+    img: ({ src, alt, title }) => {
       const rawSrc = src ?? '';
       if (rawSrc.startsWith('obsidian-missing-asset:')) {
         const missingName = decodeURIComponent(rawSrc.slice('obsidian-missing-asset:'.length));
@@ -468,27 +766,14 @@ export function NoteViewer({
       const maxWidth = widthMatch ? Number(widthMatch[1]) : undefined;
 
       return (
-        <figure className="my-6 space-y-2">
-          <button
-            type="button"
-            onClick={() => setLightbox({ src: cleanSrc, alt: alt ?? '' })}
-            className="block max-w-full border border-[#252522] bg-[#121210] p-1 hover:border-[#3A3A35] transition-colors cursor-zoom-in"
-            style={maxWidth ? { width: `min(100%, ${maxWidth}px)` } : undefined}
-          >
-            <img
-              src={cleanSrc}
-              alt={alt ?? ''}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              className="block max-w-full h-auto"
-            />
-          </button>
-          {alt && (
-            <figcaption className="font-mono text-[11px] text-[#5F5D57]">
-              {alt}
-            </figcaption>
-          )}
-        </figure>
+        <SafeImage
+          key={cleanSrc}
+          src={cleanSrc}
+          alt={alt ?? ''}
+          title={title}
+          maxWidth={maxWidth}
+          onOpenLightbox={setLightbox}
+        />
       );
     },
   };
@@ -496,13 +781,44 @@ export function NoteViewer({
   return (
     <>
       <div className="min-w-0">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMath]}
-          rehypePlugins={[rehypeKatex]}
-          components={components}
-        >
-          {processed}
-        </ReactMarkdown>
+        {segments.map((segment, index) => {
+          if (segment.type === 'details') {
+            return (
+              <details
+                key={`details-${index}`}
+                className="group my-5 border border-[#252522] bg-[#141412] open:border-[#3A3A35]"
+              >
+                <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 font-mono text-xs text-[#ECEAE3] hover:text-[#D89B3C] transition-colors select-none [&::-webkit-details-marker]:hidden">
+                  <ChevronRight
+                    className="w-3.5 h-3.5 shrink-0 text-[#8F8D85] transition-transform duration-200 group-open:rotate-90 group-open:text-[#D89B3C]"
+                    aria-hidden="true"
+                  />
+                  <span>{segment.summary}</span>
+                </summary>
+                <div className="border-t border-[#252522] px-4 py-3 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm, remarkMath]}
+                    rehypePlugins={[rehypeKatex, [rehypeHighlight, HIGHLIGHT_OPTIONS]]}
+                    components={components}
+                  >
+                    {segment.body}
+                  </ReactMarkdown>
+                </div>
+              </details>
+            );
+          }
+
+          return (
+            <ReactMarkdown
+              key={`md-${index}`}
+              remarkPlugins={[remarkGfm, remarkMath]}
+              rehypePlugins={[rehypeKatex, [rehypeHighlight, HIGHLIGHT_OPTIONS]]}
+              components={components}
+            >
+              {segment.content}
+            </ReactMarkdown>
+          );
+        })}
       </div>
 
       {/* Image lightbox for detailed drawings and diagrams */}

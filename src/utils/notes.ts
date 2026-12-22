@@ -89,7 +89,7 @@ function stripOuterQuotes(value: string): string {
  * Parses simple Obsidian YAML frontmatter without external dependencies.
  */
 export function parseFrontmatter(raw: string): { frontmatter: NoteFrontmatter; body: string } {
-  const normalized = raw.replace(/\r\n/g, '\n');
+  const normalized = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const frontmatter: NoteFrontmatter = { tags: [], aliases: [] };
 
   if (!normalized.startsWith('---\n')) {
@@ -212,7 +212,7 @@ export function extractOutgoingWikilinks(markdownBody: string): string[] {
 }
 
 // Eagerly bundle all Markdown notes and media files stored under /notes/
-const RAW_NOTE_FILES = import.meta.glob<string>('/notes/**/*.md', {
+const RAW_NOTE_FILES = import.meta.glob<string>('/notes/**/*.{md,MD}', {
   query: '?raw',
   import: 'default',
   eager: true,
@@ -285,13 +285,14 @@ export function resolveNoteAssetUrl(
     return NOTE_ASSET_URLS[candidateRoot];
   }
 
-  // 3. Vault-style basename match within the same subject
-  const targetBase = getBasename(decoded).toLowerCase();
-  const subjectPrefix = `/notes/${subjectId}/`;
+  // 3. Vault-style basename match within the same subject (case & Unicode normalized)
+  const targetBase = getBasename(decoded).normalize('NFC').toLowerCase();
+  const normalizedSubject = normalizeSubjectKey(subjectId);
+  const subjectPrefix = `/notes/${normalizedSubject}/`;
   for (const [assetPath, url] of Object.entries(NOTE_ASSET_URLS)) {
     if (
-      assetPath.startsWith(subjectPrefix) &&
-      getBasename(assetPath).toLowerCase() === targetBase
+      assetPath.normalize('NFC').toLowerCase().startsWith(subjectPrefix) &&
+      getBasename(assetPath).normalize('NFC').toLowerCase() === targetBase
     ) {
       return url;
     }
@@ -307,13 +308,18 @@ export function resolveNoteAssetUrl(
   return null;
 }
 
+function normalizeSubjectKey(subjectId: string): string {
+  return subjectId.trim().normalize('NFC').toLowerCase();
+}
+
 /**
- * Builds an indexed map of all notes grouped by subjectId.
+ * Builds an indexed map of all notes grouped by normalized subjectId.
  */
 const NOTES_BY_SUBJECT: Map<string, SubjectNote[]> = (() => {
   const grouped = new Map<string, SubjectNote[]>();
 
-  for (const [sourcePath, rawContent] of Object.entries(RAW_NOTE_FILES)) {
+  for (const [rawSourcePath, rawContent] of Object.entries(RAW_NOTE_FILES)) {
+    const sourcePath = rawSourcePath.replace(/\\/g, '/');
     // Ignore Obsidian internal folders
     if (
       sourcePath.includes('/.obsidian/') ||
@@ -323,10 +329,12 @@ const NOTES_BY_SUBJECT: Map<string, SubjectNote[]> = (() => {
       continue;
     }
 
-    const match = sourcePath.match(/^\/notes\/([^/]+)\/(.+)\.md$/);
+    if (typeof rawContent !== 'string') continue;
+
+    const match = sourcePath.match(/(?:^|\/)notes\/([^/]+)\/(.+)\.md$/i);
     if (!match) continue;
 
-    const subjectId = match[1];
+    const subjectId = normalizeSubjectKey(match[1]);
     const relativePath = match[2];
     const lastSlash = relativePath.lastIndexOf('/');
     const folder = lastSlash >= 0 ? relativePath.slice(0, lastSlash) : '';
@@ -412,7 +420,7 @@ const NOTES_BY_SUBJECT: Map<string, SubjectNote[]> = (() => {
 })();
 
 export function getNotesForSubject(subjectId: string): SubjectNote[] {
-  return NOTES_BY_SUBJECT.get(subjectId) ?? [];
+  return NOTES_BY_SUBJECT.get(normalizeSubjectKey(subjectId)) ?? [];
 }
 
 export function getAllNotesCountBySubject(): Map<string, number> {
@@ -444,8 +452,126 @@ export function resolveWikilinkTarget(
 }
 
 /**
- * Safely transforms Obsidian-specific syntax (`![[img|w]]`, `[[note|label]]`, `==mark==`)
- * into standard Markdown links/images while leaving fenced code, inline code, and math untouched.
+ * Splits a single line around unescaped inline code (`...`) and math ($...$ / $$...$$)
+ * so transforms only run on plain Markdown text segments.
+ */
+function splitOutsideCodeAndMath(line: string): string[] {
+  const result: string[] = [];
+  let buf = '';
+  let i = 0;
+
+  while (i < line.length) {
+    const ch = line[i];
+
+    // Preserve escaped characters verbatim so \` or \$ never start a code/math span
+    if (ch === '\\' && i + 1 < line.length) {
+      buf += ch + line[i + 1];
+      i += 2;
+      continue;
+    }
+
+    // Inline code span `...`
+    if (ch === '`') {
+      let tickLen = 1;
+      while (i + tickLen < line.length && line[i + tickLen] === '`') tickLen += 1;
+      const fence = '`'.repeat(tickLen);
+      const closeIdx = line.indexOf(fence, i + tickLen);
+      if (closeIdx !== -1) {
+        if (buf) result.push(buf);
+        buf = '';
+        result.push(line.slice(i, closeIdx + tickLen));
+        i = closeIdx + tickLen;
+        continue;
+      }
+      buf += fence;
+      i += tickLen;
+      continue;
+    }
+
+    // Inline display math $$...$$ or inline math $...$
+    if (ch === '$') {
+      const isDouble = line[i + 1] === '$';
+      const delim = isDouble ? '$$' : '$';
+      const start = i + delim.length;
+      let closeIdx = -1;
+      for (let j = start; j < line.length; j += 1) {
+        if (line[j] === '\\') {
+          j += 1;
+          continue;
+        }
+        if (isDouble && line[j] === '$' && line[j + 1] === '$') {
+          closeIdx = j;
+          break;
+        }
+        if (!isDouble && line[j] === '$') {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx !== -1 && (isDouble || closeIdx > start)) {
+        if (buf) result.push(buf);
+        buf = '';
+        result.push(line.slice(i, closeIdx + delim.length));
+        i = closeIdx + delim.length;
+        continue;
+      }
+    }
+
+    buf += ch;
+    i += 1;
+  }
+
+  if (buf) result.push(buf);
+  return result;
+}
+
+function isCodeOrMathSegment(seg: string): boolean {
+  if (seg.startsWith('`') && seg.endsWith('`') && seg.length >= 2) return true;
+  if (seg.startsWith('$$') && seg.endsWith('$$') && seg.length >= 4) return true;
+  if (seg.startsWith('$') && seg.endsWith('$') && seg.length >= 3) return true;
+  return false;
+}
+
+function convertInlineLatexAndMark(seg: string): string {
+  // Convert unescaped \(...\) inline LaTeX to $...$
+  let next = seg.replace(/(?<!\\)\\\((.+?)(?<!\\)\\\)/g, (_full, inner: string) => {
+    const trimmed = inner.trim();
+    return trimmed ? `$${trimmed}$` : _full;
+  });
+
+  // Convert unescaped \[...\] display LaTeX (ignoring escaped Markdown links like \[text](url))
+  next = next.replace(
+    /(?<!\\)\\\[([^\]\n]+?)(?<!\\)\\\](?!\()/g,
+    (_full, inner: string) => {
+      const trimmed = inner.trim();
+      if (!trimmed) return _full;
+      return `\n$$\n${trimmed}\n$$\n`;
+    },
+  );
+
+  // Convert safe inline <mark>...</mark> HTML into ==...== highlight syntax
+  next = next.replace(/<mark>([^<\n]+)<\/mark>/gi, '==$1==');
+
+  return next;
+}
+
+function splitMarkdownImageDestination(rawDest: string): { url: string; title: string } {
+  const trimmed = rawDest.trim();
+  // Match optional title in double or single quotes at the end of destination
+  const titleMatch = trimmed.match(/^(.+?)\s+("([^"]*)"|'([^']*)')$/);
+  if (titleMatch) {
+    return {
+      url: titleMatch[1].trim().replace(/^<|>$/g, ''),
+      title: ` "${(titleMatch[3] ?? titleMatch[4] ?? '').replace(/"/g, '&quot;')}"`,
+    };
+  }
+  return { url: trimmed.replace(/^<|>$/g, ''), title: '' };
+}
+
+/**
+ * Safely transforms Obsidian-specific syntax (`![[img|w]]`, `[[note|label]]`, `==mark==`,
+ * `\(...\)`, `\[...\]`, inline `<mark>`) into standard Markdown while leaving fenced code,
+ * inline code, and math untouched.
  */
 export function preprocessObsidianMarkdown(
   body: string,
@@ -453,14 +579,23 @@ export function preprocessObsidianMarkdown(
   currentNotePath: string,
   subjectNotes: SubjectNote[],
 ): string {
-  const lines = body.split('\n');
+  const lines = body.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
   const out: string[] = [];
   let inFence = false;
+  let fenceMarker = '';
   let inMathBlock = false;
+  let inBracketMathBlock = false;
 
   for (const line of lines) {
-    if (/^\s*(```|~~~)/.test(line)) {
-      inFence = !inFence;
+    const fenceMatch = line.match(/^\s*(```+|~~~+)/);
+    if (fenceMatch && !inMathBlock && !inBracketMathBlock) {
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = fenceMatch[1][0];
+      } else if (fenceMatch[1][0] === fenceMarker) {
+        inFence = false;
+        fenceMarker = '';
+      }
       out.push(line);
       continue;
     }
@@ -470,7 +605,7 @@ export function preprocessObsidianMarkdown(
     }
 
     // Track standalone $$ math blocks
-    if (/^\s*\$\$\s*$/.test(line)) {
+    if (/^\s*\$\$\s*$/.test(line) && !inBracketMathBlock) {
       inMathBlock = !inMathBlock;
       out.push(line);
       continue;
@@ -480,14 +615,45 @@ export function preprocessObsidianMarkdown(
       continue;
     }
 
-    // Split by inline code (`...`) and inline math ($...$) so we never mutate them
-    const segments = line.split(/(`[^`\n]*`|\$\$[^$\n]*\$\$|\$[^$\n]+\$)/g);
-    const transformed = segments.map((seg, idx) => {
-      // Odd indices are code/math spans
-      if (idx % 2 === 1) return seg;
+    // Track multi-line \[ ... \] display math blocks
+    if (inBracketMathBlock) {
+      const endMatch = line.match(/^(.*?)(?<!\\)\\\]\s*$/);
+      if (endMatch) {
+        if (endMatch[1].trim()) out.push(endMatch[1]);
+        out.push('$$');
+        inBracketMathBlock = false;
+      } else {
+        out.push(line);
+      }
+      continue;
+    }
 
-      // 1. Obsidian image embeds: ![[path.png]] or ![[path.png|480]] or ![[path.png|480x300]]
-      let next = seg.replace(/!\[\[([^\]]+)\]\]/g, (_full, inner: string) => {
+    const startBracketMatch = line.match(/^\s*\\\[\s*(.*)$/);
+    if (startBracketMatch && !line.includes('\\](')) {
+      const rest = startBracketMatch[1];
+      const sameLineEnd = rest.match(/^(.*?)(?<!\\)\\\]\s*$/);
+      if (sameLineEnd) {
+        out.push('$$');
+        if (sameLineEnd[1].trim()) out.push(sameLineEnd[1].trim());
+        out.push('$$');
+      } else {
+        inBracketMathBlock = true;
+        out.push('$$');
+        if (rest.trim()) out.push(rest);
+      }
+      continue;
+    }
+
+    // Split by unescaped inline code (`...`) and math ($...$) so we never mutate them
+    const segments = splitOutsideCodeAndMath(line);
+    const transformed = segments.map((seg) => {
+      if (isCodeOrMathSegment(seg)) return seg;
+
+      // 1. LaTeX \(...\) / \[...\] and inline <mark>
+      let next = convertInlineLatexAndMark(seg);
+
+      // 2. Obsidian image embeds: ![[path.png]] or ![[path.png|480]] or ![[path.png|480x300]]
+      next = next.replace(/!\[\[([^\]]+)\]\]/g, (_full, inner: string) => {
         const [rawPath, sizeOrAlt] = inner.split('|').map((p) => p.trim());
         const resolvedUrl = resolveNoteAssetUrl(rawPath, subjectId, currentNotePath);
         if (!resolvedUrl) {
@@ -499,26 +665,26 @@ export function preprocessObsidianMarkdown(
         return `![${alt}](<${resolvedUrl}${widthSuffix}>)`;
       });
 
-      // 2. Standard relative Markdown images: ![alt](img/file.png)
-      next = next.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_full, alt: string, url: string) => {
-        const trimmedUrl = url.trim().replace(/^<|>$/g, '');
+      // 3. Standard relative Markdown images: ![alt](img/file.png "title")
+      next = next.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_full, alt: string, rawDest: string) => {
+        const { url: trimmedUrl, title } = splitMarkdownImageDestination(rawDest);
         if (
           /^https?:\/\//i.test(trimmedUrl) ||
           trimmedUrl.startsWith('data:') ||
           trimmedUrl.startsWith('obsidian-missing-asset:') ||
           trimmedUrl.includes('#w=')
         ) {
-          return `![${alt}](<${trimmedUrl}>)`;
+          return `![${alt}](<${trimmedUrl}>${title})`;
         }
         const resolvedUrl = resolveNoteAssetUrl(trimmedUrl, subjectId, currentNotePath);
         if (!resolvedUrl) {
-          return `![${alt || trimmedUrl}](<obsidian-missing-asset:${encodeURIComponent(trimmedUrl)}>)`;
+          return `![${alt || trimmedUrl}](<obsidian-missing-asset:${encodeURIComponent(trimmedUrl)}>${title})`;
         }
-        return `![${alt}](<${resolvedUrl}>)`;
+        return `![${alt}](<${resolvedUrl}>${title})`;
       });
 
-      // 3. Obsidian wikilinks: [[Target#Heading|Display]]
-      next = next.replace(/\[\[([^\]]+)\]\]/g, (_full, inner: string) => {
+      // 4. Obsidian wikilinks: [[Target#Heading|Display]] (skip escaped \[)
+      next = next.replace(/(?<!\\)\[\[([^\]]+)\]\]/g, (_full, inner: string) => {
         const parts = inner.split('|');
         const targetRaw = parts[0].trim();
         const customLabel = parts[1]?.trim();

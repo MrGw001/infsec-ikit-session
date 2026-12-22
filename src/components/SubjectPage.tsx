@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   Folder,
+  FolderOpen,
   GitFork,
   GraduationCap,
   Link2,
@@ -23,6 +24,14 @@ import { NoteViewer } from './NoteViewer';
 import { StatusLabel } from './StatusLabel';
 
 export type SubjectTab = 'summary' | 'notes';
+
+interface FolderTreeNode {
+  name: string;
+  path: string;
+  folders: Map<string, FolderTreeNode>;
+  notes: SubjectNote[];
+  totalCount: number;
+}
 
 interface SubjectPageProps {
   subject: Subject;
@@ -53,6 +62,7 @@ export function SubjectPage({
 }: SubjectPageProps) {
   const [noteSearch, setNoteSearch] = useState('');
   const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(() => new Set());
   const [quoteIndex, setQuoteIndex] = useState<number>(() => pickRandomQuoteIndex());
   const [readingProgress, setReadingProgress] = useState(0);
 
@@ -180,19 +190,145 @@ export function SubjectPage({
     });
   }, [notes, noteSearch]);
 
-  const groupedNotes = useMemo(() => {
-    const map = new Map<string, SubjectNote[]>();
+  const folderTree = useMemo<FolderTreeNode>(() => {
+    const root: FolderTreeNode = {
+      name: '',
+      path: '',
+      folders: new Map(),
+      notes: [],
+      totalCount: 0,
+    };
+
     for (const note of filteredNotes) {
-      const key = note.folder || '';
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(note);
+      const parts = note.folder ? note.folder.split('/').filter(Boolean) : [];
+      let current = root;
+      current.totalCount += 1;
+      let builtPath = '';
+      for (const part of parts) {
+        builtPath = builtPath ? `${builtPath}/${part}` : part;
+        let child = current.folders.get(part);
+        if (!child) {
+          child = {
+            name: part,
+            path: builtPath,
+            folders: new Map(),
+            notes: [],
+            totalCount: 0,
+          };
+          current.folders.set(part, child);
+        }
+        current = child;
+        current.totalCount += 1;
+      }
+      current.notes.push(note);
     }
-    return Array.from(map.entries()).sort(([a], [b]) => {
-      if (!a && b) return -1;
-      if (a && !b) return 1;
-      return a.localeCompare(b, 'ru');
-    });
+
+    return root;
   }, [filteredNotes]);
+
+  // Auto-expand ancestor folders of the active note (and initialize first-level folders on subject change)
+  useEffect(() => {
+    setExpandedFolders(() => {
+      const next = new Set<string>();
+      for (const note of notes) {
+        if (!note.folder) continue;
+        const firstSeg = note.folder.split('/').filter(Boolean)[0];
+        if (firstSeg) next.add(firstSeg);
+      }
+      return next;
+    });
+  }, [subject.id, notes]);
+
+  useEffect(() => {
+    if (!activeNote?.folder) return;
+    const parts = activeNote.folder.split('/').filter(Boolean);
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      let built = '';
+      for (const part of parts) {
+        built = built ? `${built}/${part}` : part;
+        next.add(built);
+      }
+      return next;
+    });
+  }, [activeNote?.folder]);
+
+  const toggleFolder = (path: string) => {
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
+      return next;
+    });
+  };
+
+  const renderFolderBranch = (node: FolderTreeNode, depth: number) => {
+    const childFolders = Array.from(node.folders.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, 'ru', { numeric: true }),
+    );
+    const forceExpand = noteSearch.trim().length > 0;
+
+    return (
+      <div className={depth > 0 ? 'ml-2.5 border-l border-[#252522] pl-2 space-y-0.5' : 'space-y-0.5'}>
+        {childFolders.map((folder) => {
+          const isOpen = forceExpand || expandedFolders.has(folder.path);
+          return (
+            <div key={folder.path} className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => toggleFolder(folder.path)}
+                aria-expanded={isOpen}
+                className="flex w-full items-center gap-1.5 px-1.5 py-1.5 text-left font-mono text-[11.5px] text-[#8F8D85] hover:bg-[#141412] hover:text-[#ECEAE3] transition-colors cursor-pointer"
+              >
+                <ChevronRight
+                  className={`w-3 h-3 shrink-0 text-[#5F5D57] transition-transform duration-150 ${
+                    isOpen ? 'rotate-90 text-[#8F8D85]' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+                {isOpen ? (
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[#D89B3C]/80" aria-hidden="true" />
+                ) : (
+                  <Folder className="w-3.5 h-3.5 shrink-0 text-[#5F5D57]" aria-hidden="true" />
+                )}
+                <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+                <span className="text-[10.5px] tabular-nums text-[#5F5D57] shrink-0">
+                  {folder.totalCount}
+                </span>
+              </button>
+              {isOpen && renderFolderBranch(folder, depth + 1)}
+            </div>
+          );
+        })}
+
+        {node.notes.length > 0 && (
+          <ul className="space-y-0.5">
+            {node.notes.map((note) => {
+              const isActive = activeNote?.slug === note.slug;
+              return (
+                <li key={note.slug}>
+                  <button
+                    type="button"
+                    onClick={() => handleNavigateNote(note.slug)}
+                    className={`w-full px-2.5 py-1.5 text-left text-[13px] leading-snug transition-[color,background-color,border-color,transform] duration-150 cursor-pointer border ${
+                      isActive
+                        ? 'border-[#D89B3C]/60 bg-[#161614] text-[#ECEAE3]'
+                        : 'border-transparent text-[#8F8D85] hover:bg-[#141412] hover:text-[#ECEAE3] hover:translate-x-0.5'
+                    }`}
+                  >
+                    {note.title}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    );
+  };
 
   const handleNavigateNote = (slug: string, headingId?: string) => {
     setMobileListOpen(false);
@@ -626,40 +762,11 @@ export function SubjectPage({
                   )}
                 </div>
 
-                {groupedNotes.length === 0 ? (
+                {filteredNotes.length === 0 ? (
                   <p className="font-mono text-xs text-[#5F5D57]">Ничего не найдено.</p>
                 ) : (
-                  <nav className="space-y-4 max-h-[68vh] overflow-y-auto pr-1">
-                    {groupedNotes.map(([folderName, items]) => (
-                      <div key={folderName || '__root__'} className="space-y-1">
-                        {folderName && (
-                          <div className="flex items-center gap-1.5 px-1 pb-1 font-mono text-[11px] text-[#5F5D57]">
-                            <Folder className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span className="truncate">{folderName}</span>
-                          </div>
-                        )}
-                        <ul className="space-y-0.5">
-                          {items.map((note) => {
-                            const isActive = activeNote?.slug === note.slug;
-                            return (
-                              <li key={note.slug}>
-                                <button
-                                  type="button"
-                                  onClick={() => handleNavigateNote(note.slug)}
-                                  className={`w-full px-2.5 py-1.5 text-left text-[13px] leading-snug transition-[color,background-color,border-color,transform] duration-150 cursor-pointer border ${
-                                    isActive
-                                      ? 'border-[#D89B3C]/60 bg-[#161614] text-[#ECEAE3]'
-                                      : 'border-transparent text-[#8F8D85] hover:bg-[#141412] hover:text-[#ECEAE3] hover:translate-x-0.5'
-                                  }`}
-                                >
-                                  {note.title}
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    ))}
+                  <nav className="max-h-[68vh] overflow-y-auto pr-1">
+                    {renderFolderBranch(folderTree, 0)}
                   </nav>
                 )}
               </div>

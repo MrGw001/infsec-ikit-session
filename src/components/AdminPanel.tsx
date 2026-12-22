@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from '../firebase';
@@ -35,6 +36,12 @@ import type {
   Subject,
   SubjectStatus,
 } from '../types';
+import {
+  buildGitHubNewFileUrl,
+  buildGitHubSubjectUrls,
+  sanitizeMarkdownFileName,
+  sanitizeNoteSubpath,
+} from '../utils/github';
 import {
   isValidOptionalUrl,
   slugifyTitle,
@@ -95,12 +102,21 @@ const DRAFT_SNIPPETS: { label: string; title: string; text: string }[] = [
     title: 'Маркер выделения',
     text: '==ключевая мысль==',
   },
+  {
+    label: '```latex',
+    title: 'Блок кода с подсветкой LaTeX',
+    text: '\n```latex\n\\begin{theorem}[Пифагора]\n  a^2 + b^2 = c^2\n\\end{theorem}\n```\n',
+  },
 ];
 
 const OBSIDIAN_SYNTAX_GUIDE: { syntax: string; result: string }[] = [
   {
-    syntax: '$a^2 + b^2 = c^2$  и  $$\\sum_{i=1}^n i$$',
+    syntax: '$a^2 + b^2 = c^2$  ·  $$\\sum_{i=1}^n i$$  ·  \\(...\\)  ·  \\[...\\]',
     result: 'Строчные и вынесенные формулы LaTeX (рендерятся через KaTeX без потери исходного синтаксиса).',
+  },
+  {
+    syntax: '```latex ... ```  ·  ```python ... ```',
+    result: 'Блоки кода с подсветкой синтаксиса для LaTeX/TeX, Python, C/C++, Bash, JSON, SQL, MATLAB и других языков.',
   },
   {
     syntax: '[[Лекция 2]]  ·  [[Лекция 2|второй лекции]]  ·  [[Лекция 2#Вывод]]',
@@ -115,8 +131,8 @@ const OBSIDIAN_SYNTAX_GUIDE: { syntax: string; result: string }[] = [
     result: 'Выноски Obsidian (callout). Работают и без заголовка, внутри можно писать формулы и ссылки.',
   },
   {
-    syntax: '==выделенный фрагмент==',
-    result: 'Аккуратное выделение важного определения или вывода.',
+    syntax: '==выделенный фрагмент==  ·  <details><summary>...</summary></details>',
+    result: 'Аккуратное выделение важного определения, клавиш <kbd>Ctrl</kbd> и сворачиваемые спойлеры.',
   },
 ];
 
@@ -166,7 +182,7 @@ const SUBJECT_FIELD_GUIDE: {
     field: 'Статус',
     required: 'обяз.',
     limit: 'выбор',
-    advice: '«Готово» — конспект и билеты полностью выложены; «В процессе» — часть лекций уже на Quartz, остальное дополняется; «В планах» — карточка заведена заранее.',
+    advice: '«Готово» — конспект и билеты полностью выложены; «В процессе» — часть лекций уже добавлена в notes/, остальное дополняется; «В планах» — карточка заведена заранее.',
   },
   {
     field: 'Преподаватель',
@@ -385,6 +401,7 @@ export function AdminPanel({
 
   // Local Markdown draft editor state (zero Firestore writes)
   const [draftFileName, setDraftFileName] = useState('lecture-01.md');
+  const [draftSubfolder, setDraftSubfolder] = useState('');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftOrder, setDraftOrder] = useState('');
   const [draftTags, setDraftTags] = useState('');
@@ -731,12 +748,7 @@ export function AdminPanel({
   };
 
   const handleDownloadDraft = () => {
-    const rawName = draftFileName.trim() || 'note.md';
-    const safeName = rawName
-      .replace(/[\\/:*?"<>|]/g, '-')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const finalName = safeName.toLowerCase().endsWith('.md') ? safeName : `${safeName}.md`;
+    const finalName = sanitizeMarkdownFileName(draftFileName);
     const content = buildFullDraftMarkdown();
     const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -748,6 +760,32 @@ export function AdminPanel({
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     onNotify(`Файл «${finalName}» скачан`);
+  };
+
+  const fullDraftContent = buildFullDraftMarkdown();
+  const normalizedDraftSubfolder = sanitizeNoteSubpath(draftSubfolder);
+  const normalizedDraftFile = sanitizeMarkdownFileName(draftFileName);
+  const draftTargetPath = `notes/${draftSubjectId || '<id-предмета>'}/${
+    normalizedDraftSubfolder ? `${normalizedDraftSubfolder}/` : ''
+  }${normalizedDraftFile}`;
+  const draftGitHubTarget = draftSubjectId
+    ? buildGitHubNewFileUrl(
+        meta.repoUrl,
+        draftSubjectId,
+        draftSubfolder,
+        draftFileName,
+        fullDraftContent,
+      )
+    : null;
+
+  const handleCopyFolderPath = async (subjectId: string) => {
+    const path = `notes/${subjectId}/`;
+    try {
+      await navigator.clipboard.writeText(path);
+      onNotify(`Скопировано: ${path}`);
+    } catch {
+      onNotify('Не удалось скопировать путь');
+    }
   };
 
   // Loading auth state
@@ -1056,12 +1094,14 @@ export function AdminPanel({
                     <th className="py-2.5 pr-4 font-normal">Код</th>
                     <th className="py-2.5 pr-4 font-normal">Дисциплина</th>
                     <th className="py-2.5 pr-4 font-normal">Статус</th>
-                    <th className="py-2.5 pr-4 font-normal">Quartz</th>
+                    <th className="py-2.5 pr-4 font-normal">Папка notes/</th>
                     <th className="py-2.5 text-right font-normal">Действия</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1E1E1B]">
-                  {subjects.map((subject) => (
+                  {subjects.map((subject) => {
+                    const noteCount = getNotesForSubject(subject.id).length;
+                    return (
                     <tr key={subject.id} className="hover:bg-[#161614] transition-colors">
                       <td className="py-3 pr-4 font-mono text-xs tabular-nums text-[#8F8D85] whitespace-nowrap">
                         {subject.year} к. / {subject.semester} с.
@@ -1074,19 +1114,50 @@ export function AdminPanel({
                         <StatusLabel status={subject.status} compact />
                       </td>
                       <td className="py-3 pr-4 font-mono text-xs whitespace-nowrap">
-                        {subject.quartzUrl ? (
-                          <a
-                            href={subject.quartzUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[#8F8D85] hover:text-[#D89B3C]"
-                          >
-                            <span>ссылка</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </a>
-                        ) : (
-                          <span className="text-[#5F5D57]">—</span>
-                        )}
+                        {(() => {
+                          const ghUrls = buildGitHubSubjectUrls(
+                            meta.repoUrl,
+                            subject.id,
+                            noteCount > 0,
+                          );
+                          return (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleCopyFolderPath(subject.id)}
+                                title={`Скопировать путь notes/${subject.id}/`}
+                                className="inline-flex items-center gap-1.5 text-[#ECEAE3] hover:text-[#D89B3C] transition-colors cursor-pointer"
+                              >
+                                <span>notes/{subject.id}/</span>
+                                <Copy className="w-3 h-3 text-[#5F5D57]" aria-hidden="true" />
+                              </button>
+                              {noteCount > 0 ? (
+                                <span className="text-[#6EB387] tabular-nums">({noteCount})</span>
+                              ) : (
+                                <span className="text-[#5F5D57]">(0)</span>
+                              )}
+                              {ghUrls && (
+                                <a
+                                  href={ghUrls.uploadUrl || ghUrls.folderOrInitUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={
+                                    ghUrls.uploadUrl
+                                      ? `Загрузить файлы в notes/${subject.id}/ на GitHub`
+                                      : `Создать папку notes/${subject.id}/ на GitHub`
+                                  }
+                                  className="inline-flex items-center text-[#8F8D85] hover:text-[#D89B3C] transition-colors"
+                                >
+                                  {ghUrls.uploadUrl ? (
+                                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                                  ) : (
+                                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                </a>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3 text-right font-mono text-xs whitespace-nowrap">
                         {confirmDeleteId === subject.id ? (
@@ -1129,7 +1200,8 @@ export function AdminPanel({
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1143,11 +1215,9 @@ export function AdminPanel({
           <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-[#252522] pb-4">
             <div className="space-y-1">
               <h2 className="text-lg font-medium text-[#ECEAE3]">Черновик заметки (.md)</h2>
-              <p className="text-xs leading-relaxed text-[#8F8D85] max-w-[66ch]">
-                Быстрая правка или черновик с живым предпросмотром формул и таблиц. Текст никуда не отправляется — скачайте файл и положите его в папку{' '}
-                <code className="font-mono text-[#ECEAE3]">
-                  notes/{draftSubjectId || '<id-предмета>'}/
-                </code>.
+              <p className="text-xs leading-relaxed text-[#8F8D85] max-w-[68ch]">
+                Быстрая правка или черновик с живым предпросмотром формул и подсветки кода. Целевой путь:{' '}
+                <code className="font-mono text-[#ECEAE3] break-all">{draftTargetPath}</code>.
               </p>
             </div>
 
@@ -1163,16 +1233,67 @@ export function AdminPanel({
               <button
                 type="button"
                 onClick={handleDownloadDraft}
-                className="inline-flex items-center gap-1.5 bg-[#ECEAE3] px-3.5 py-1.5 font-medium text-[#0F0F0E] hover:bg-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 border border-[#3A3A35] px-3 py-1.5 text-[#ECEAE3] hover:border-[#D89B3C] transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Скачать .md</span>
               </button>
+              {draftGitHubTarget && (
+                <a
+                  href={draftGitHubTarget.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => {
+                    if (!draftGitHubTarget.contentPrefilled) {
+                      void navigator.clipboard?.writeText(fullDraftContent).then(() => {
+                        onNotify('Файл длинный — текст скопирован в буфер, вставьте его на GitHub (Ctrl+V)');
+                      });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 bg-[#ECEAE3] px-3.5 py-1.5 font-medium text-[#0F0F0E] hover:bg-white transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Создать на GitHub</span>
+                </a>
+              )}
             </div>
           </div>
 
           {/* Optional metadata bar */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <div>
+              <label htmlFor="dr-subj" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
+                Предмет
+              </label>
+              <select
+                id="dr-subj"
+                value={draftSubjectId}
+                onChange={(e) => setDraftSubjectId(e.target.value)}
+                className="w-full border border-[#3A3A35] bg-[#141412] px-2 py-1.5 font-mono text-xs text-[#ECEAE3] focus:border-[#D89B3C] focus:outline-none"
+              >
+                <option value="">без привязки</option>
+                {subjects.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.code} · {s.shortTitle}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="dr-folder" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
+                Подпапка (опц.)
+              </label>
+              <input
+                id="dr-folder"
+                type="text"
+                value={draftSubfolder}
+                onChange={(e) => setDraftSubfolder(e.target.value)}
+                placeholder="Модуль 1/Лекции"
+                className="w-full border border-[#3A3A35] bg-[#141412] px-2.5 py-1.5 font-mono text-xs text-[#ECEAE3] placeholder:text-[#5F5D57] focus:border-[#D89B3C] focus:outline-none"
+              />
+            </div>
+
             <div>
               <label htmlFor="dr-file" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
                 Имя файла
@@ -1227,25 +1348,6 @@ export function AdminPanel({
                 placeholder="лекция, теоремы"
                 className="w-full border border-[#3A3A35] bg-[#141412] px-2.5 py-1.5 text-xs text-[#ECEAE3] placeholder:text-[#5F5D57] focus:border-[#D89B3C] focus:outline-none"
               />
-            </div>
-
-            <div>
-              <label htmlFor="dr-subj" className="block font-mono text-[11px] text-[#5F5D57] mb-1">
-                Контекст предмета
-              </label>
-              <select
-                id="dr-subj"
-                value={draftSubjectId}
-                onChange={(e) => setDraftSubjectId(e.target.value)}
-                className="w-full border border-[#3A3A35] bg-[#141412] px-2 py-1.5 font-mono text-xs text-[#ECEAE3] focus:border-[#D89B3C] focus:outline-none"
-              >
-                <option value="">без привязки</option>
-                {subjects.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.code} · {s.shortTitle}
-                  </option>
-                ))}
-              </select>
             </div>
           </div>
 
@@ -1551,9 +1653,10 @@ export function AdminPanel({
             <div className="border border-[#252522] bg-[#141412] p-4 font-mono text-xs leading-relaxed text-[#8F8D85] space-y-1 max-w-xl">
               <p className="text-[#ECEAE3]">notes/</p>
               <p className="pl-4 text-[#ECEAE3]">&lt;id-предмета&gt;/</p>
-              <p className="pl-8">01 Лекция — Введение.md</p>
-              <p className="pl-8">02 Теоремы и примеры.md</p>
-              <p className="pl-8">img/</p>
+              <p className="pl-8 text-[#ECEAE3]">Модуль 1/</p>
+              <p className="pl-12">01 Введение.md</p>
+              <p className="pl-12">02 Теоремы и примеры.md</p>
+              <p className="pl-8 text-[#ECEAE3]">img/</p>
               <p className="pl-12">чертеж-01.png</p>
             </div>
 
@@ -1590,10 +1693,18 @@ date: 2026-09-05
             </div>
 
             <div className="space-y-2 text-sm leading-relaxed text-[#8F8D85] max-w-[68ch]">
-              <h3 className="font-mono text-xs text-[#8F8D85]">Удобный рабочий процесс</h3>
-              <p>
-                Откройте папку <code className="font-mono text-[#ECEAE3]">notes/</code> как Vault в Obsidian, поставьте плагин <span className="text-[#ECEAE3]">Obsidian Git</span> — после пуша в GitHub сайт сам пересоберется. Если нужно быстро набросать текст без Obsidian, используйте вкладку <span className="text-[#ECEAE3]">«Черновик .md»</span> рядом.
-              </p>
+              <h3 className="font-mono text-xs text-[#8F8D85]">Удобная загрузка в репозиторий</h3>
+              <ul className="space-y-1.5 list-disc pl-5 marker:text-[#5F5D57]">
+                <li>
+                  <span className="text-[#ECEAE3]">Из Obsidian (лучший вариант):</span> откройте папку <code className="font-mono text-[#ECEAE3]">notes/</code> как Vault и поставьте плагин <span className="text-[#ECEAE3]">Obsidian Git</span> — он сам отправляет новые заметки, подпапки и картинки в GitHub.
+                </li>
+                <li>
+                  <span className="text-[#ECEAE3]">С сайта (быстрая заметка):</span> во вкладке <span className="text-[#ECEAE3]">«Черновик .md»</span> выберите предмет, подпапку и нажмите <span className="text-[#ECEAE3]">«Создать на GitHub»</span> (нужна заполненная ссылка на репозиторий в «Настройках»).
+                </li>
+                <li>
+                  <span className="text-[#ECEAE3]">Перетаскиванием файлов:</span> в таблице «Дисциплины» нажмите на иконку загрузки рядом с <code className="font-mono text-[#ECEAE3]">notes/&lt;id&gt;/</code>, чтобы открыть загрузку файлов в нужную папку на GitHub.
+                </li>
+              </ul>
             </div>
           </section>
 

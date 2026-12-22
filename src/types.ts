@@ -71,7 +71,7 @@ export const STATUS_META: Record<SubjectStatus, StatusConfig> = {
   planned: {
     label: 'В планах',
     shortLabel: 'В планах',
-    description: 'Дисциплина добавлена в учебный план; ссылка на Quartz появится позже.',
+    description: 'Дисциплина добавлена в учебный план; конспекты появятся позже.',
     textClass: 'text-[#8F8D85]',
     dotColor: '#7A7870',
   },

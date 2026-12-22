@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -40,7 +41,7 @@ interface SubjectPageProps {
   subjectTab: SubjectTab;
   onSelectSubjectTab: (tab: SubjectTab) => void;
   activeNoteSlug: string | null;
-  onSelectNoteSlug: (slug: string | null) => void;
+  onSelectNoteSlug: (slug: string | null, options?: { skipScrollTop?: boolean }) => void;
   onBack: () => void;
   onSelectSubject: (subject: Subject) => void;
   onShowInGraph: (subjectId: string) => void;
@@ -149,9 +150,11 @@ export function SubjectPage({
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
+    document.addEventListener('toggle', onScroll, true);
     return () => {
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
+      document.removeEventListener('toggle', onScroll, true);
     };
   }, [subjectTab, activeNote]);
 
@@ -332,12 +335,12 @@ export function SubjectPage({
 
   const handleNavigateNote = (slug: string, headingId?: string) => {
     setMobileListOpen(false);
-    onSelectNoteSlug(slug);
+    onSelectNoteSlug(slug, headingId ? { skipScrollTop: true } : undefined);
     if (headingId) {
       window.setTimeout(() => {
         const el = document.getElementById(headingId);
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 70);
+      }, 90);
     }
   };
 
@@ -355,18 +358,23 @@ export function SubjectPage({
       key={subject.id}
       className={`space-y-8 anim-rise ${isReadingMode ? 'w-full' : 'max-w-4xl'}`}
     >
-      {/* Subtle reading progress hairline right below sticky header */}
-      {subjectTab === 'notes' && activeNote && readingProgress > 0 && (
-        <div
-          aria-hidden="true"
-          className="fixed top-14 left-0 right-0 z-30 h-[1.5px] bg-transparent pointer-events-none"
-        >
+      {/* Reading progress hairline portaled to body so parent transform animations never trap it */}
+      {subjectTab === 'notes' &&
+        activeNote &&
+        readingProgress > 0 &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="h-full bg-[#D89B3C] origin-left transition-transform duration-100 ease-out"
-            style={{ transform: `scaleX(${readingProgress})` }}
-          />
-        </div>
-      )}
+            aria-hidden="true"
+            className="fixed top-14 left-0 right-0 z-50 h-[2px] bg-[#252522]/40 pointer-events-none"
+          >
+            <div
+              className="h-full bg-[#D89B3C] origin-left transition-transform duration-75 ease-out"
+              style={{ transform: `scaleX(${readingProgress})` }}
+            />
+          </div>,
+          document.body,
+        )}
 
       {/* Top navigation row */}
       <div className="relative flex flex-wrap items-center justify-between gap-4 font-mono text-xs pb-4">

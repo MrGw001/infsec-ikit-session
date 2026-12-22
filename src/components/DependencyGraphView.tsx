@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  ExternalLink,
+  BookOpen,
   Filter,
   Maximize2,
   Minus,
@@ -16,6 +16,8 @@ interface DependencyGraphViewProps {
   focusedSubjectId: string | null;
   onFocusSubjectChange: (id: string | null) => void;
   onOpenSubjectDrawer: (subject: Subject) => void;
+  onOpenSubjectNotes?: (subject: Subject) => void;
+  notesCounts?: Map<string, number>;
   onOpenAdmin: () => void;
 }
 
@@ -39,6 +41,8 @@ export function DependencyGraphView({
   focusedSubjectId,
   onFocusSubjectChange,
   onOpenSubjectDrawer,
+  onOpenSubjectNotes,
+  notesCounts,
   onOpenAdmin,
 }: DependencyGraphViewProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -615,17 +619,21 @@ export function DependencyGraphView({
               <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
 
-            {focusedSubject.quartzUrl && (
-              <a
-                href={focusedSubject.quartzUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 bg-[#ECEAE3] px-3.5 py-2 font-mono text-xs font-medium text-[#0F0F0E] hover:bg-white transition-colors"
-              >
-                <span>Открыть Quartz</span>
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              </a>
-            )}
+            {(() => {
+              const count =
+                notesCounts?.get(focusedSubject.id.trim().normalize('NFC').toLowerCase()) ?? 0;
+              if (count === 0 || !onOpenSubjectNotes) return null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => onOpenSubjectNotes(focusedSubject)}
+                  className="inline-flex items-center gap-2 bg-[#ECEAE3] px-3.5 py-2 font-mono text-xs font-medium text-[#0F0F0E] hover:bg-white transition-colors cursor-pointer"
+                >
+                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Конспекты ({count})</span>
+                </button>
+              );
+            })()}
           </div>
         </section>
       )}

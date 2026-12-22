@@ -451,8 +451,26 @@ export default function App() {
     [activeSubjectId, activeSubjectNotes, pushUrl],
   );
 
+  const navigateToSubjectNotes = useCallback(
+    (subject: Subject) => {
+      setIsAdminRoute(false);
+      setActiveSubjectId(subject.id);
+      setSubjectTab('notes');
+      const subjectNotes = getNotesForSubject(subject.id);
+      const firstSlug = subjectNotes[0]?.slug ?? null;
+      setActiveNoteSlug(firstSlug);
+      if (firstSlug) {
+        pushUrl(`/subject/${encodeURIComponent(subject.id)}/${encodeURIComponent(firstSlug)}`);
+      } else {
+        pushUrl(`/subject/${encodeURIComponent(subject.id)}/notes`);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pushUrl],
+  );
+
   const navigateToNoteSlug = useCallback(
-    (slug: string | null) => {
+    (slug: string | null, options?: { skipScrollTop?: boolean }) => {
       if (!activeSubjectId) return;
       if (slug) {
         setSubjectTab('notes');
@@ -463,7 +481,9 @@ export default function App() {
         setActiveNoteSlug(null);
         pushUrl(`/subject/${encodeURIComponent(activeSubjectId)}`);
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (!options?.skipScrollTop) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     },
     [activeSubjectId, pushUrl],
   );
@@ -711,6 +731,8 @@ export default function App() {
             focusedSubjectId={focusedGraphId}
             onFocusSubjectChange={handleGraphFocusChange}
             onOpenSubjectDrawer={navigateToSubject}
+            onOpenSubjectNotes={navigateToSubjectNotes}
+            notesCounts={notesCounts}
             onOpenAdmin={openAdmin}
           />
         ) : (

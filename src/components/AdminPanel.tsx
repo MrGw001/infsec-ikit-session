@@ -203,10 +203,10 @@ const SUBJECT_FIELD_GUIDE: {
     advice: 'Самое полезное для будущих потоков: есть ли автомат, формат экзамена (устный/письменный), сколько лаб или домашек нужно закрыть для допуска, на что обращает внимание преподаватель. Переносы строк сохраняются.',
   },
   {
-    field: 'Ссылка на Quartz',
+    field: 'Папка notes/',
     required: 'опц.',
-    limit: 'https://…',
-    advice: 'Прямой адрес опубликованного сайта конспектов на GitHub Pages. Если оставить пустым, на странице будет пометка «Конспект еще не опубликован».',
+    limit: 'авто',
+    advice: 'Конспекты из Obsidian и чертежи кладутся в папку notes/<id-предмета>/ в репозитории. После сборки они автоматически появляются во вкладке «Конспекты».',
   },
   {
     field: 'Ссылка на екурсы',
@@ -241,7 +241,7 @@ const SUBJECT_FIELD_GUIDE: {
 ];
 
 const PUBLISH_CHECKLIST = [
-  'Создан отдельный репозиторий Quartz для предмета и проверена его публичная ссылка.',
+  'Создана папка notes/<id-предмета>/ для конспектов предмета и проверено отображение заметок.',
   'Указан единый код дисциплины, правильный курс и сквозной номер семестра.',
   'Заполнено поле «Кратко о сдаче» (допуск, автомат, формат) — оно экономит больше всего времени перед сессией.',
   'Отмечены реальные пререквизиты, чтобы на карте связей выстраивалась понятная цепочка.',
@@ -385,7 +385,6 @@ export function AdminPanel({
   const [sDifficulty, setSDifficulty] = useState('');
   const [sExamNotes, setSExamNotes] = useState('');
   const [sEcoursesUrl, setSEcoursesUrl] = useState('');
-  const [sQuartzUrl, setSQuartzUrl] = useState('');
   const [sRepoUrl, setSRepoUrl] = useState('');
   const [sTicketsUrl, setSTicketsUrl] = useState('');
   const [sSummary, setSSummary] = useState('');
@@ -529,7 +528,6 @@ export function AdminPanel({
     setSDifficulty('');
     setSExamNotes('');
     setSEcoursesUrl('');
-    setSQuartzUrl('');
     setSRepoUrl('');
     setSTicketsUrl('');
     setSSummary('');
@@ -555,7 +553,6 @@ export function AdminPanel({
     setSDifficulty(subject.difficulty ?? '');
     setSExamNotes(subject.examNotes ?? '');
     setSEcoursesUrl(subject.ecoursesUrl ?? '');
-    setSQuartzUrl(subject.quartzUrl ?? '');
     setSRepoUrl(subject.repoUrl ?? '');
     setSTicketsUrl(subject.ticketsUrl ?? '');
     setSSummary(subject.summary);
@@ -576,14 +573,13 @@ export function AdminPanel({
       errs.push(`Предмет с id «${sId.trim()}» уже существует.`);
     }
     if (!isValidOptionalUrl(sEcoursesUrl)) errs.push('Некорректный адрес на екурсах.');
-    if (!isValidOptionalUrl(sQuartzUrl)) errs.push('Некорректный адрес Quartz.');
     if (!isValidOptionalUrl(sRepoUrl)) errs.push('Некорректный адрес репозитория.');
     if (!isValidOptionalUrl(sTicketsUrl)) errs.push('Некорректный адрес страницы билетов.');
     if (sId.trim() && wouldCreateCycle(sId.trim(), sPrereqs, subjects)) {
       errs.push('Выбранные пререквизиты образуют цикл.');
     }
     return errs;
-  }, [sTitle, sCode, sId, sEcoursesUrl, sQuartzUrl, sRepoUrl, sTicketsUrl, sPrereqs, subjects, editingSubjectId]);
+  }, [sTitle, sCode, sId, sEcoursesUrl, sRepoUrl, sTicketsUrl, sPrereqs, subjects, editingSubjectId]);
 
   const handleSaveSubject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -602,7 +598,9 @@ export function AdminPanel({
       difficulty: sDifficulty.trim(),
       examNotes: sExamNotes.trim(),
       ecoursesUrl: sEcoursesUrl.trim(),
-      quartzUrl: sQuartzUrl.trim(),
+      quartzUrl: editingSubjectId
+        ? (subjects.find((s) => s.id === editingSubjectId)?.quartzUrl ?? '')
+        : '',
       repoUrl: sRepoUrl.trim(),
       ticketsUrl: sTicketsUrl.trim(),
       summary: sSummary.trim(),
@@ -809,7 +807,7 @@ export function AdminPanel({
             Вход в панель управления
           </h1>
           <p className="text-sm text-[#8F8D85]">
-            Авторизуйтесь, чтобы изменять название направления, добавлять предметы и управлять ссылками Quartz.
+            Авторизуйтесь, чтобы изменять название направления, добавлять предметы и управлять конспектами.
           </p>
         </div>
 
@@ -1646,7 +1644,7 @@ export function AdminPanel({
                 Конспекты из Obsidian (в этом же репозитории)
               </h2>
               <p className="text-sm leading-relaxed text-[#8F8D85] max-w-[68ch]">
-                Quartz больше не обязателен: исходные <code className="font-mono text-[#ECEAE3]">.md</code> файлы лежат прямо в папке <code className="font-mono text-[#ECEAE3]">notes/</code> этого же репозитория, открываются как обычное хранилище Obsidian и автоматически публикуются на сайте в общем дизайне.
+                Исходные <code className="font-mono text-[#ECEAE3]">.md</code> файлы лежат прямо в папке <code className="font-mono text-[#ECEAE3]">notes/</code> этого же репозитория, открываются как обычное хранилище Obsidian и автоматически публикуются на сайте в общем дизайне.
               </p>
             </div>
 
@@ -1919,33 +1917,18 @@ date: 2026-09-05
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="ed-quartz" className="block font-mono text-xs text-[#8F8D85] mb-1">
-                    Ссылка на Quartz
-                  </label>
-                  <input
-                    id="ed-quartz"
-                    type="url"
-                    maxLength={300}
-                    value={sQuartzUrl}
-                    onChange={(e) => setSQuartzUrl(e.target.value)}
-                    className="w-full border border-[#3A3A35] bg-[#141412] px-3 py-2 font-mono text-xs text-[#ECEAE3] focus:border-[#D89B3C] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="ed-ecourses" className="block font-mono text-xs text-[#8F8D85] mb-1">
-                    Ссылка на екурсы
-                  </label>
-                  <input
-                    id="ed-ecourses"
-                    type="url"
-                    maxLength={300}
-                    value={sEcoursesUrl}
-                    onChange={(e) => setSEcoursesUrl(e.target.value)}
-                    className="w-full border border-[#3A3A35] bg-[#141412] px-3 py-2 font-mono text-xs text-[#ECEAE3] focus:border-[#D89B3C] focus:outline-none"
-                  />
-                </div>
+              <div>
+                <label htmlFor="ed-ecourses" className="block font-mono text-xs text-[#8F8D85] mb-1">
+                  Ссылка на екурсы
+                </label>
+                <input
+                  id="ed-ecourses"
+                  type="url"
+                  maxLength={300}
+                  value={sEcoursesUrl}
+                  onChange={(e) => setSEcoursesUrl(e.target.value)}
+                  className="w-full border border-[#3A3A35] bg-[#141412] px-3 py-2 font-mono text-xs text-[#ECEAE3] focus:border-[#D89B3C] focus:outline-none"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

@@ -1,12 +1,14 @@
 import {
   Children,
   isValidElement,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
@@ -450,6 +452,15 @@ export function NoteViewer({
   const [lightbox, setLightbox] = useState<{ src: string; alt: string } | null>(null);
   const headingCountsRef = useRef<Map<string, number>>(new Map());
 
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightbox]);
+
   const processed = useMemo(
     () => preprocessObsidianMarkdown(markdownBody, subjectId, currentNotePath, subjectNotes),
     [markdownBody, subjectId, currentNotePath, subjectNotes],
@@ -821,31 +832,34 @@ export function NoteViewer({
         })}
       </div>
 
-      {/* Image lightbox for detailed drawings and diagrams */}
-      {lightbox && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Просмотр изображения"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 anim-fade-in"
-          onClick={() => setLightbox(null)}
-        >
-          <button
-            type="button"
+      {/* Image lightbox portaled to document.body so it always covers the full viewport */}
+      {lightbox &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Просмотр изображения"
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-4 anim-fade-in"
             onClick={() => setLightbox(null)}
-            aria-label="Закрыть изображение"
-            className="fixed top-4 right-4 inline-flex h-9 w-9 items-center justify-center border border-[#3A3A35] bg-[#0F0F0E] text-[#ECEAE3] hover:border-[#D89B3C] transition-colors cursor-pointer"
           >
-            <X className="w-4 h-4" />
-          </button>
-          <img
-            src={lightbox.src}
-            alt={lightbox.alt}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[95vw] object-contain border border-[#252522] bg-[#0F0F0E] anim-scale-in"
-          />
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => setLightbox(null)}
+              aria-label="Закрыть изображение"
+              className="fixed top-4 right-4 inline-flex h-9 w-9 items-center justify-center border border-[#3A3A35] bg-[#0F0F0E] text-[#ECEAE3] hover:border-[#D89B3C] transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <img
+              src={lightbox.src}
+              alt={lightbox.alt}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90vh] max-w-[95vw] object-contain border border-[#252522] bg-[#0F0F0E] anim-scale-in"
+            />
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

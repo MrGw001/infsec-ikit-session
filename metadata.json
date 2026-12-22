@@ -1,6 +1,6 @@
 {
   "name": "Конспекты — учебный хаб Quartz",
-  "description": "Единый каталог конспектов и карта зависимостей предметов на GitHub Pages и Quartz для студентов и будущих первокурсников.",
+  "description": "Единый каталог дисциплин, встроенных конспектов из Obsidian и карта зависимостей предметов для студентов и будущих первокурсников.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

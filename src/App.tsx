@@ -24,16 +24,33 @@ import type { CatalogViewMode, HubMeta, NavTab, Subject, SubjectStatus } from '.
 const VALID_TABS: NavTab[] = ['catalog', 'graph', 'about'];
 const VALID_STATUSES: Array<SubjectStatus | 'all'> = ['all', 'ready', 'in-progress', 'planned'];
 
+const BASE_PREFIX = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+
+function stripBase(pathname: string): string {
+  if (!BASE_PREFIX) return pathname || '/';
+  if (pathname === BASE_PREFIX) return '/';
+  if (pathname.startsWith(`${BASE_PREFIX}/`)) {
+    return pathname.slice(BASE_PREFIX.length) || '/';
+  }
+  return pathname || '/';
+}
+
+function withBase(appPath: string): string {
+  const normalized = appPath.startsWith('/') ? appPath : `/${appPath}`;
+  return `${BASE_PREFIX}${normalized}`;
+}
+
 function detectAdminRoute(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
-  const path = window.location.pathname.toLowerCase();
+  const path = stripBase(window.location.pathname).toLowerCase();
   return host.startsWith('admin.') || path === '/admin' || path.startsWith('/admin/');
 }
 
 function detectSubjectIdFromPath(): string | null {
   if (typeof window === 'undefined') return null;
-  const match = window.location.pathname.match(/^\/subject\/([^/?#]+)\/?$/i);
+  const path = stripBase(window.location.pathname);
+  const match = path.match(/^\/subject\/([^/?#]+)\/?$/i);
   if (match && match[1]) {
     return decodeURIComponent(match[1]);
   }
@@ -179,7 +196,7 @@ export default function App() {
   const navigateToSubject = useCallback((subject: Subject) => {
     setIsAdminRoute(false);
     setActiveSubjectId(subject.id);
-    window.history.pushState(null, '', `/subject/${encodeURIComponent(subject.id)}`);
+    window.history.pushState(null, '', withBase(`/subject/${encodeURIComponent(subject.id)}`));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -193,14 +210,14 @@ export default function App() {
     if (selectedStatus !== 'all') params.set('status', selectedStatus);
     if (viewMode !== 'index') params.set('view', viewMode);
     const qs = params.toString();
-    window.history.pushState(null, '', `/${qs ? `?${qs}` : ''}`);
+    window.history.pushState(null, '', withBase(`/${qs ? `?${qs}` : ''}`));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [activeTab, searchQuery, selectedYear, selectedSemester, selectedStatus, viewMode]);
 
   const openAdmin = useCallback(() => {
     const host = window.location.hostname.toLowerCase();
-    if (!host.startsWith('admin.') && window.location.pathname !== '/admin') {
-      window.history.pushState(null, '', '/admin');
+    if (!host.startsWith('admin.') && stripBase(window.location.pathname) !== '/admin') {
+      window.history.pushState(null, '', withBase('/admin'));
     }
     setActiveSubjectId(null);
     setIsAdminRoute(true);
@@ -210,7 +227,7 @@ export default function App() {
   const exitAdmin = useCallback(() => {
     const host = window.location.hostname.toLowerCase();
     if (!host.startsWith('admin.')) {
-      window.history.pushState(null, '', '/');
+      window.history.pushState(null, '', withBase('/'));
     }
     setIsAdminRoute(false);
     setActiveSubjectId(null);
@@ -261,7 +278,7 @@ export default function App() {
     if (viewMode !== 'index') params.set('view', viewMode);
 
     const qs = params.toString();
-    window.history.replaceState(null, '', `/${qs ? `?${qs}` : ''}${window.location.hash}`);
+    window.history.replaceState(null, '', `${withBase(`/${qs ? `?${qs}` : ''}`)}${window.location.hash}`);
   }, [
     isAdminRoute,
     activeSubjectId,
@@ -311,12 +328,12 @@ export default function App() {
     setFocusedGraphId(subjectId);
     setIsAdminRoute(false);
     setActiveTab('graph');
-    window.history.pushState(null, '', '/?tab=graph');
+    window.history.pushState(null, '', withBase('/?tab=graph'));
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleCopySubjectLink = async (subject: Subject) => {
-    const url = `${window.location.origin}/subject/${encodeURIComponent(subject.id)}`;
+    const url = `${window.location.origin}${withBase(`/subject/${encodeURIComponent(subject.id)}`)}`;
     try {
       await navigator.clipboard.writeText(url);
       notify(`Ссылка на «${subject.shortTitle}» скопирована`);
@@ -336,7 +353,7 @@ export default function App() {
           setActiveSubjectId(null);
           setActiveTab(tab);
           const qs = tab !== 'catalog' ? `?tab=${tab}` : '';
-          window.history.pushState(null, '', `/${qs}`);
+          window.history.pushState(null, '', withBase(`/${qs}`));
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenAdmin={toggleAdmin}
@@ -446,7 +463,7 @@ export default function App() {
                 setIsAdminRoute(false);
                 setActiveSubjectId(null);
                 setActiveTab('about');
-                window.history.pushState(null, '', '/?tab=about');
+                window.history.pushState(null, '', withBase('/?tab=about'));
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               className="hover:text-[#ECEAE3] transition-colors cursor-pointer"

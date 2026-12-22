@@ -262,8 +262,12 @@ export function DependencyGraphView({
   };
 
   return (
-    <div className="space-y-6">
-      <section className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 border-b border-[#252522] pb-6 pt-2">
+    <div className="space-y-6 anim-rise">
+      <section className="relative flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4 pb-6 pt-2">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[#252522] anim-line-draw"
+        />
         <div className="space-y-2 max-w-2xl">
           <h1 className="text-3xl font-medium tracking-[-0.02em] text-[#ECEAE3]">
             Карта связей
@@ -490,9 +494,11 @@ export function DependencyGraphView({
                     fill="none"
                     stroke={stroke}
                     strokeWidth={state === 'ancestor' || state === 'descendant' ? 2 : 1.1}
-                    strokeOpacity={state === 'dimmed' ? 0.25 : 1}
+                    strokeOpacity={state === 'dimmed' ? 0.2 : 1}
                     markerEnd={markerEnd}
-                    className="transition-opacity duration-150"
+                    className={`transition-[opacity,stroke,stroke-width] duration-200 ${
+                      state === 'ancestor' || state === 'descendant' ? 'graph-edge-flow' : ''
+                    }`}
                   />
                 );
               })}
@@ -517,8 +523,8 @@ export function DependencyGraphView({
                   key={node.subject.id}
                   data-graph-node="true"
                   transform={`translate(${node.x}, ${node.y})`}
-                  opacity={visual === 'dimmed' ? 0.25 : 1}
-                  className="cursor-pointer transition-opacity duration-150"
+                  opacity={visual === 'dimmed' ? 0.22 : 1}
+                  className="cursor-pointer transition-opacity duration-200"
                   onMouseEnter={() => setHoveredId(node.subject.id)}
                   onMouseLeave={() => setHoveredId(null)}
                   onClick={() => {
@@ -531,7 +537,8 @@ export function DependencyGraphView({
                     height={NODE_H}
                     fill={fill}
                     stroke={stroke}
-                    strokeWidth={visual === 'active' ? 1.5 : 1}
+                    strokeWidth={visual === 'active' ? 1.6 : 1}
+                    className="transition-[fill,stroke,stroke-width] duration-200"
                   />
                   <text
                     x="12"

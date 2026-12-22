@@ -108,9 +108,13 @@ export function CatalogView({
     selectedStatus !== 'all';
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-10 anim-rise">
       {/* Masthead: raw typographic ledger, zero cards or badges */}
-      <section className="border-b border-[#252522] pb-8 pt-2">
+      <section className="relative pb-8 pt-2">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[#252522] anim-line-draw"
+        />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:items-end">
           <div className="lg:col-span-8 space-y-3">
             {(meta.specialty || meta.faculty) && (
@@ -369,7 +373,7 @@ export function CatalogView({
             </div>
           ) : (
             /* Pure hairline syllabus index — no SaaS cards */
-            <div className="space-y-12">
+            <div className="space-y-12 anim-stagger">
               {groupedByYearAndSemester.map(({ year, semesters }) => (
                 <section key={year} aria-labelledby={`year-${year}`} className="space-y-7">
                   <div className="flex items-baseline justify-between border-b border-[#3A3A35] pb-2">
@@ -410,7 +414,7 @@ export function CatalogView({
                                 </div>
 
                                 <div className="md:col-span-6 space-y-1 min-w-0">
-                                  <h4 className="text-[15.5px] font-medium text-[#ECEAE3] group-hover:text-[#D89B3C] transition-colors">
+                                  <h4 className="text-[15.5px] font-medium text-[#ECEAE3] group-hover:text-[#D89B3C] group-hover:translate-x-0.5 transition-[color,transform] duration-200">
                                     {subject.title}
                                   </h4>
                                   {subject.summary && (

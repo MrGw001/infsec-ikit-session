@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   sendEmailVerification,
   signInWithEmailAndPassword,
@@ -278,10 +278,71 @@ export function AdminPanel({
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Dashboard state
-  const [tab, setTab] = useState<AdminTab>('subjects');
+  // Dashboard state synced with /admin/<tab> for mouse Back/Forward
+  const basePrefix = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+  const readAdminTabFromUrl = (): AdminTab => {
+    if (typeof window === 'undefined') return 'subjects';
+    const rawPath = window.location.pathname;
+    const path =
+      basePrefix && rawPath.startsWith(`${basePrefix}/`)
+        ? rawPath.slice(basePrefix.length)
+        : rawPath;
+    const match = path.match(/^(?:\/admin)?\/(draft|settings|admins|guide)\/?$/i);
+    if (match && match[1]) return match[1].toLowerCase() as AdminTab;
+    return 'subjects';
+  };
+
+  const [tab, setTab] = useState<AdminTab>(() => readAdminTabFromUrl());
   const [saving, setSaving] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const tabBarRef = useRef<HTMLDivElement | null>(null);
+  const tabBtnRefs = useRef<Record<AdminTab, HTMLButtonElement | null>>({
+    subjects: null,
+    draft: null,
+    settings: null,
+    admins: null,
+    guide: null,
+  });
+  const [tabIndicator, setTabIndicator] = useState<{ left: number; width: number }>({
+    left: 0,
+    width: 0,
+  });
+
+  const navigateAdminTab = (nextTab: AdminTab) => {
+    setTab(nextTab);
+    const host = window.location.hostname.toLowerCase();
+    const appPath = nextTab === 'subjects' ? '/admin' : `/admin/${nextTab}`;
+    const target = host.startsWith('admin.')
+      ? nextTab === 'subjects'
+        ? '/'
+        : `/${nextTab}`
+      : `${basePrefix}${appPath}`;
+    if (window.location.pathname !== target) {
+      window.history.pushState(null, '', target);
+    }
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      setTab(readAdminTabFromUrl());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useLayoutEffect(() => {
+    const update = () => {
+      const bar = tabBarRef.current;
+      const btn = tabBtnRefs.current[tab];
+      if (!bar || !btn) return;
+      setTabIndicator({ left: btn.offsetLeft, width: btn.offsetWidth });
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [tab, subjects.length, isAdmin]);
 
   // Settings form
   const [wordmark, setWordmark] = useState(meta.wordmark);
@@ -701,7 +762,7 @@ export function AdminPanel({
   // Not signed in
   if (!user) {
     return (
-      <div className="max-w-md py-10 space-y-8">
+      <div className="max-w-md py-10 space-y-8 anim-rise">
         <div className="space-y-2 border-b border-[#252522] pb-5">
           <p className="font-mono text-xs text-[#D89B3C]">
             {isSubdomainAdmin ? 'admin.*' : '/admin'}
@@ -768,7 +829,7 @@ export function AdminPanel({
             onClick={handleGoogleLogin}
             className="w-full border border-[#3A3A35] py-2.5 font-mono text-xs text-[#ECEAE3] hover:border-[#D89B3C] disabled:opacity-50 transition-colors cursor-pointer"
           >
-            Войти через Google ({BOOTSTRAPPED_ADMIN_EMAIL})
+            Войти через Google
           </button>
 
           <p className="text-xs leading-relaxed text-[#5F5D57]">
@@ -879,68 +940,95 @@ export function AdminPanel({
         </div>
       </section>
 
-      {/* Tabs */}
-      <div className="flex items-center gap-7 overflow-x-auto border-b border-[#252522] font-mono text-xs">
+      {/* Tabs with sliding ochre hairline indicator */}
+      <div
+        ref={tabBarRef}
+        className="relative flex items-center gap-7 overflow-x-auto border-b border-[#252522] font-mono text-xs"
+      >
         <button
+          ref={(el) => {
+            tabBtnRefs.current.subjects = el;
+          }}
           type="button"
-          onClick={() => setTab('subjects')}
-          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          onClick={() => navigateAdminTab('subjects')}
+          className={`pb-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             tab === 'subjects'
-              ? 'border-[#D89B3C] text-[#ECEAE3]'
-              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+              ? 'text-[#ECEAE3]'
+              : 'text-[#8F8D85] hover:text-[#ECEAE3]'
           }`}
         >
           Дисциплины ({subjects.length})
         </button>
         <button
+          ref={(el) => {
+            tabBtnRefs.current.draft = el;
+          }}
           type="button"
-          onClick={() => setTab('draft')}
-          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          onClick={() => navigateAdminTab('draft')}
+          className={`pb-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             tab === 'draft'
-              ? 'border-[#D89B3C] text-[#ECEAE3]'
-              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+              ? 'text-[#ECEAE3]'
+              : 'text-[#8F8D85] hover:text-[#ECEAE3]'
           }`}
         >
           Черновик .md
         </button>
         <button
+          ref={(el) => {
+            tabBtnRefs.current.settings = el;
+          }}
           type="button"
-          onClick={() => setTab('settings')}
-          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          onClick={() => navigateAdminTab('settings')}
+          className={`pb-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             tab === 'settings'
-              ? 'border-[#D89B3C] text-[#ECEAE3]'
-              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+              ? 'text-[#ECEAE3]'
+              : 'text-[#8F8D85] hover:text-[#ECEAE3]'
           }`}
         >
           Настройки хаба
         </button>
         <button
+          ref={(el) => {
+            tabBtnRefs.current.admins = el;
+          }}
           type="button"
-          onClick={() => setTab('admins')}
-          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          onClick={() => navigateAdminTab('admins')}
+          className={`pb-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             tab === 'admins'
-              ? 'border-[#D89B3C] text-[#ECEAE3]'
-              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+              ? 'text-[#ECEAE3]'
+              : 'text-[#8F8D85] hover:text-[#ECEAE3]'
           }`}
         >
           Администраторы
         </button>
         <button
+          ref={(el) => {
+            tabBtnRefs.current.guide = el;
+          }}
           type="button"
-          onClick={() => setTab('guide')}
-          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+          onClick={() => navigateAdminTab('guide')}
+          className={`pb-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             tab === 'guide'
-              ? 'border-[#D89B3C] text-[#ECEAE3]'
-              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+              ? 'text-[#ECEAE3]'
+              : 'text-[#8F8D85] hover:text-[#ECEAE3]'
           }`}
         >
           Полезное
         </button>
+
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-[#D89B3C] transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{
+            width: `${tabIndicator.width}px`,
+            transform: `translateX(${tabIndicator.left}px)`,
+          }}
+        />
       </div>
 
       {/* Tab 1: Subjects CRUD */}
       {tab === 'subjects' && (
-        <div className="space-y-6">
+        <div key="subjects" className="space-y-6 anim-fade-in">
           <div className="flex items-center justify-between gap-4">
             <p className="text-sm text-[#8F8D85]">
               Все изменения сохраняются напрямую в облачную базу Firestore.
@@ -1051,7 +1139,7 @@ export function AdminPanel({
 
       {/* Tab: Черновик .md (локально, без записи в Firestore) */}
       {tab === 'draft' && (
-        <div className="space-y-6">
+        <div key="draft" className="space-y-6 anim-fade-in">
           <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-b border-[#252522] pb-4">
             <div className="space-y-1">
               <h2 className="text-lg font-medium text-[#ECEAE3]">Черновик заметки (.md)</h2>
@@ -1221,7 +1309,7 @@ export function AdminPanel({
 
       {/* Tab 2: Hub Settings */}
       {tab === 'settings' && (
-        <form onSubmit={handleSaveSettings} className="max-w-xl space-y-5">
+        <form key="settings" onSubmit={handleSaveSettings} className="max-w-xl space-y-5 anim-fade-in">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label htmlFor="cfg-wordmark" className="block font-mono text-xs text-[#8F8D85] mb-1.5">
@@ -1324,7 +1412,7 @@ export function AdminPanel({
 
       {/* Tab 3: Admins */}
       {tab === 'admins' && (
-        <div className="max-w-2xl space-y-8">
+        <div key="admins" className="max-w-2xl space-y-8 anim-fade-in">
           <div className="space-y-2 border-b border-[#252522] pb-5 text-sm text-[#8F8D85]">
             <p>
               Основной администратор: <span className="font-mono text-xs text-[#ECEAE3]">{BOOTSTRAPPED_ADMIN_EMAIL}</span>
@@ -1402,7 +1490,7 @@ export function AdminPanel({
 
       {/* Tab 4: Полезное — памятка по заполнению */}
       {tab === 'guide' && (
-        <div className="space-y-10 max-w-4xl">
+        <div key="guide" className="space-y-10 max-w-4xl anim-fade-in">
           <section className="space-y-2 border-b border-[#252522] pb-5">
             <h2 className="text-xl font-medium text-[#ECEAE3]">
               Памятка по заполнению предмета
@@ -1527,13 +1615,13 @@ date: 2026-09-05
           aria-labelledby="editor-title"
         >
           <div
-            className="fixed inset-0 bg-black/75"
+            className="fixed inset-0 bg-black/75 anim-fade-in"
             onClick={() => setEditorOpen(false)}
             aria-hidden="true"
           />
           <form
             onSubmit={handleSaveSubject}
-            className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-[#252522] bg-[#0F0F0E]"
+            className="relative z-10 flex h-full w-full max-w-xl flex-col border-l border-[#252522] bg-[#0F0F0E] anim-drawer-in"
           >
             <div className="flex items-center justify-between border-b border-[#252522] px-6 py-4">
               <h2 id="editor-title" className="text-lg font-medium text-[#ECEAE3]">

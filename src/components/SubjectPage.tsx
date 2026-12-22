@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,21 +11,25 @@ import {
   GitFork,
   GraduationCap,
   Link2,
+  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
+import { EMPTY_NOTES_QUOTES, pickRandomQuoteIndex } from '../data/quotes';
 import type { Subject } from '../types';
 import { formatDateRu, getDirectDependents } from '../utils/graph';
 import type { SubjectNote } from '../utils/notes';
 import { NoteViewer } from './NoteViewer';
 import { StatusLabel } from './StatusLabel';
 
-type SubjectTab = 'summary' | 'notes';
+export type SubjectTab = 'summary' | 'notes';
 
 interface SubjectPageProps {
   subject: Subject;
   allSubjects: Subject[];
   notes: SubjectNote[];
+  subjectTab: SubjectTab;
+  onSelectSubjectTab: (tab: SubjectTab) => void;
   activeNoteSlug: string | null;
   onSelectNoteSlug: (slug: string | null) => void;
   onBack: () => void;
@@ -38,6 +42,8 @@ export function SubjectPage({
   subject,
   allSubjects,
   notes,
+  subjectTab,
+  onSelectSubjectTab,
   activeNoteSlug,
   onSelectNoteSlug,
   onBack,
@@ -45,24 +51,52 @@ export function SubjectPage({
   onShowInGraph,
   onCopyLink,
 }: SubjectPageProps) {
-  const [tab, setTab] = useState<SubjectTab>(activeNoteSlug ? 'notes' : 'summary');
   const [noteSearch, setNoteSearch] = useState('');
   const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [quoteIndex, setQuoteIndex] = useState<number>(() => pickRandomQuoteIndex());
+  const [readingProgress, setReadingProgress] = useState(0);
 
-  // Sync tab when URL note slug changes (e.g., browser back/forward)
-  useEffect(() => {
-    if (activeNoteSlug) {
-      setTab('notes');
-    } else {
-      setTab('summary');
-    }
-  }, [activeNoteSlug, subject.id]);
+  const tabBarRef = useRef<HTMLDivElement | null>(null);
+  const tabBtnRefs = useRef<Record<SubjectTab, HTMLButtonElement | null>>({
+    summary: null,
+    notes: null,
+  });
+  const [tabIndicator, setTabIndicator] = useState<{ left: number; width: number }>({
+    left: 0,
+    width: 0,
+  });
 
-  // Reset local note search when switching subjects
+  // Always pick a fresh non-repeating quote whenever entering the subject or opening the empty notes tab
+  const prevTabRef = useRef<SubjectTab>(subjectTab);
   useEffect(() => {
     setNoteSearch('');
     setMobileListOpen(false);
+    setQuoteIndex((prev) => pickRandomQuoteIndex(prev));
   }, [subject.id]);
+
+  useEffect(() => {
+    if (subjectTab === 'notes' && prevTabRef.current !== 'notes' && notes.length === 0) {
+      setQuoteIndex((prev) => pickRandomQuoteIndex(prev));
+    }
+    prevTabRef.current = subjectTab;
+  }, [subjectTab, notes.length]);
+
+  // Sliding ochre hairline indicator under Сводка | Конспекты
+  useLayoutEffect(() => {
+    const update = () => {
+      const bar = tabBarRef.current;
+      const btn = tabBtnRefs.current[subjectTab];
+      if (!bar || !btn) return;
+      const barRect = bar.getBoundingClientRect();
+      const btnRect = btn.getBoundingClientRect();
+      setTabIndicator({ left: btnRect.left - barRect.left, width: btnRect.width });
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [subjectTab, notes.length, subject.id]);
+
+  const currentQuote = EMPTY_NOTES_QUOTES[quoteIndex] ?? EMPTY_NOTES_QUOTES[0];
 
   const byId = useMemo(() => new Map(allSubjects.map((s) => [s.id, s])), [allSubjects]);
   const prerequisites = useMemo(
@@ -84,6 +118,32 @@ export function SubjectPage({
     () => (activeNoteSlug ? notesBySlug.get(activeNoteSlug) ?? null : null),
     [activeNoteSlug, notesBySlug],
   );
+
+  // Reading progress hairline when reading an actual note
+  useEffect(() => {
+    if (subjectTab !== 'notes' || !activeNote) {
+      setReadingProgress(0);
+      return;
+    }
+
+    const onScroll = () => {
+      const doc = document.documentElement;
+      const scrollable = doc.scrollHeight - doc.clientHeight;
+      if (scrollable <= 16) {
+        setReadingProgress(0);
+        return;
+      }
+      setReadingProgress(Math.min(1, Math.max(0, window.scrollY / scrollable)));
+    };
+
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [subjectTab, activeNote]);
 
   const activeIndex = useMemo(
     () => (activeNote ? notes.findIndex((n) => n.slug === activeNote.slug) : -1),
@@ -134,27 +194,14 @@ export function SubjectPage({
     });
   }, [filteredNotes]);
 
-  const handleOpenNotesTab = () => {
-    setTab('notes');
-    if (!activeNoteSlug && notes.length > 0) {
-      onSelectNoteSlug(notes[0].slug);
-    }
-  };
-
-  const handleOpenSummaryTab = () => {
-    setTab('summary');
-    onSelectNoteSlug(null);
-  };
-
   const handleNavigateNote = (slug: string, headingId?: string) => {
-    setTab('notes');
     setMobileListOpen(false);
     onSelectNoteSlug(slug);
     if (headingId) {
       window.setTimeout(() => {
         const el = document.getElementById(headingId);
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
+      }, 70);
     }
   };
 
@@ -165,18 +212,42 @@ export function SubjectPage({
     }
   };
 
-  const isReadingMode = tab === 'notes';
+  const isReadingMode = subjectTab === 'notes';
 
   return (
-    <article className={`space-y-8 ${isReadingMode ? 'w-full' : 'max-w-4xl'}`}>
+    <article
+      key={subject.id}
+      className={`space-y-8 anim-rise ${isReadingMode ? 'w-full' : 'max-w-4xl'}`}
+    >
+      {/* Subtle reading progress hairline right below sticky header */}
+      {subjectTab === 'notes' && activeNote && readingProgress > 0 && (
+        <div
+          aria-hidden="true"
+          className="fixed top-14 left-0 right-0 z-30 h-[1.5px] bg-transparent pointer-events-none"
+        >
+          <div
+            className="h-full bg-[#D89B3C] origin-left transition-transform duration-100 ease-out"
+            style={{ transform: `scaleX(${readingProgress})` }}
+          />
+        </div>
+      )}
+
       {/* Top navigation row */}
-      <div className="flex flex-wrap items-center justify-between gap-4 font-mono text-xs border-b border-[#252522] pb-4">
+      <div className="relative flex flex-wrap items-center justify-between gap-4 font-mono text-xs pb-4">
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[#252522] anim-line-draw"
+        />
+
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 text-[#8F8D85] hover:text-[#ECEAE3] transition-colors cursor-pointer"
+          className="group inline-flex items-center gap-2 text-[#8F8D85] hover:text-[#ECEAE3] transition-colors cursor-pointer"
         >
-          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+          <ArrowLeft
+            className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5"
+            aria-hidden="true"
+          />
           <span>Назад к индексу</span>
         </button>
 
@@ -192,11 +263,13 @@ export function SubjectPage({
 
           <button
             type="button"
-            onClick={() => onCopyLink(subject, tab === 'notes' ? activeNote : null)}
+            onClick={() => onCopyLink(subject, subjectTab === 'notes' ? activeNote : null)}
             className="inline-flex items-center gap-1.5 text-[#8F8D85] hover:text-[#ECEAE3] transition-colors cursor-pointer"
           >
             <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{tab === 'notes' && activeNote ? 'Ссылка на заметку' : 'Скопировать ссылку'}</span>
+            <span>
+              {subjectTab === 'notes' && activeNote ? 'Ссылка на заметку' : 'Скопировать ссылку'}
+            </span>
           </button>
         </div>
       </div>
@@ -222,12 +295,12 @@ export function SubjectPage({
         </h1>
 
         {/* Primary action links */}
-        {tab === 'summary' && (
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+        {subjectTab === 'summary' && (
+          <div className="flex flex-wrap items-center gap-3 pt-2 anim-fade-in">
             {notes.length > 0 ? (
               <button
                 type="button"
-                onClick={handleOpenNotesTab}
+                onClick={() => onSelectSubjectTab('notes')}
                 className="inline-flex items-center gap-2 bg-[#ECEAE3] px-4 py-2 font-mono text-xs font-medium text-[#0F0F0E] hover:bg-white transition-colors cursor-pointer"
               >
                 <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
@@ -236,7 +309,7 @@ export function SubjectPage({
             ) : (
               <button
                 type="button"
-                onClick={handleOpenNotesTab}
+                onClick={() => onSelectSubjectTab('notes')}
                 className="inline-flex items-center gap-2 border border-[#252522] px-4 py-2 font-mono text-xs text-[#8F8D85] hover:border-[#3A3A35] hover:text-[#ECEAE3] transition-colors cursor-pointer"
               >
                 <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
@@ -249,11 +322,14 @@ export function SubjectPage({
                 href={subject.ecoursesUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 border border-[#3A3A35] px-4 py-2 font-mono text-xs text-[#ECEAE3] hover:border-[#D89B3C] hover:text-[#D89B3C] transition-colors"
+                className="group inline-flex items-center gap-2 border border-[#3A3A35] px-4 py-2 font-mono text-xs text-[#ECEAE3] hover:border-[#D89B3C] hover:text-[#D89B3C] transition-colors"
               >
                 <GraduationCap className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Екурсы</span>
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                <ExternalLink
+                  className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                  aria-hidden="true"
+                />
               </a>
             )}
 
@@ -272,37 +348,55 @@ export function SubjectPage({
         )}
       </header>
 
-      {/* Hairline tab bar: Сводка | Конспекты */}
-      <div className="flex items-center gap-7 border-b border-[#252522] font-mono text-xs">
+      {/* Hairline tab bar with smooth sliding ochre indicator */}
+      <div
+        ref={tabBarRef}
+        className="relative flex items-center gap-7 border-b border-[#252522] font-mono text-xs"
+      >
         <button
+          ref={(el) => {
+            tabBtnRefs.current.summary = el;
+          }}
           type="button"
-          onClick={handleOpenSummaryTab}
-          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            tab === 'summary'
-              ? 'border-[#D89B3C] text-[#ECEAE3]'
-              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+          onClick={() => onSelectSubjectTab('summary')}
+          className={`pb-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            subjectTab === 'summary'
+              ? 'text-[#ECEAE3]'
+              : 'text-[#8F8D85] hover:text-[#ECEAE3]'
           }`}
         >
           Сводка
         </button>
         <button
+          ref={(el) => {
+            tabBtnRefs.current.notes = el;
+          }}
           type="button"
-          onClick={handleOpenNotesTab}
-          className={`pb-3 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
-            tab === 'notes'
-              ? 'border-[#D89B3C] text-[#ECEAE3]'
-              : 'border-transparent text-[#8F8D85] hover:text-[#ECEAE3]'
+          onClick={() => onSelectSubjectTab('notes')}
+          className={`pb-3 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+            subjectTab === 'notes'
+              ? 'text-[#ECEAE3]'
+              : 'text-[#8F8D85] hover:text-[#ECEAE3]'
           }`}
         >
           Конспекты ({notes.length})
         </button>
+
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-px h-[2px] bg-[#D89B3C] transition-[transform,width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+          style={{
+            width: `${tabIndicator.width}px`,
+            transform: `translateX(${tabIndicator.left}px)`,
+          }}
+        />
       </div>
 
       {/* TAB 1: СВОДКА */}
-      {tab === 'summary' && (
-        <div className="space-y-10">
+      {subjectTab === 'summary' && (
+        <div key="summary" className="space-y-10 anim-fade-in">
           <section aria-label="Сводка по дисциплине" className="border-y border-[#3A3A35]">
-            <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 divide-[#22221F]">
+            <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 divide-[#22221F] anim-stagger-fast">
               <div className="py-4 pr-4">
                 <dt className="font-mono text-[11px] text-[#5F5D57]">Курс</dt>
                 <dd className="mt-1 font-mono text-sm tabular-nums text-[#ECEAE3]">
@@ -363,7 +457,7 @@ export function SubjectPage({
               <h2 className="font-mono text-xs text-[#8F8D85]">
                 Ключевые темы ({subject.topics.length})
               </h2>
-              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-sm text-[#ECEAE3]">
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-sm text-[#ECEAE3] anim-stagger-fast">
                 {subject.topics.map((topic, idx) => (
                   <li key={`${topic}-${idx}`} className="flex items-baseline gap-3">
                     <span className="font-mono text-[11px] tabular-nums text-[#5F5D57] shrink-0">
@@ -388,15 +482,20 @@ export function SubjectPage({
                       key={pre.id}
                       type="button"
                       onClick={() => onSelectSubject(pre)}
-                      className="flex w-full items-center justify-between gap-3 py-3 px-1 text-left hover:bg-[#161614] transition-colors cursor-pointer"
+                      className="group flex w-full items-center justify-between gap-3 py-3 px-1 text-left hover:bg-[#161614] transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
                         <span className="font-mono text-[11px] text-[#5F5D57] tabular-nums">
                           {pre.code} · {pre.semester} сем.
                         </span>
-                        <p className="truncate text-sm text-[#ECEAE3]">{pre.title}</p>
+                        <p className="truncate text-sm text-[#ECEAE3] group-hover:translate-x-0.5 transition-transform duration-200">
+                          {pre.title}
+                        </p>
                       </div>
-                      <ArrowLeft className="w-3.5 h-3.5 shrink-0 text-[#D89B3C]" aria-hidden="true" />
+                      <ArrowLeft
+                        className="w-3.5 h-3.5 shrink-0 text-[#D89B3C] transition-transform duration-200 group-hover:-translate-x-0.5"
+                        aria-hidden="true"
+                      />
                     </button>
                   ))}
                 </div>
@@ -416,15 +515,20 @@ export function SubjectPage({
                       key={dep.id}
                       type="button"
                       onClick={() => onSelectSubject(dep)}
-                      className="flex w-full items-center justify-between gap-3 py-3 px-1 text-left hover:bg-[#161614] transition-colors cursor-pointer"
+                      className="group flex w-full items-center justify-between gap-3 py-3 px-1 text-left hover:bg-[#161614] transition-colors cursor-pointer"
                     >
                       <div className="min-w-0">
                         <span className="font-mono text-[11px] text-[#5F5D57] tabular-nums">
                           {dep.code} · {dep.semester} сем.
                         </span>
-                        <p className="truncate text-sm text-[#ECEAE3]">{dep.title}</p>
+                        <p className="truncate text-sm text-[#ECEAE3] group-hover:translate-x-0.5 transition-transform duration-200">
+                          {dep.title}
+                        </p>
                       </div>
-                      <ArrowRight className="w-3.5 h-3.5 shrink-0 text-[#6EB387]" aria-hidden="true" />
+                      <ArrowRight
+                        className="w-3.5 h-3.5 shrink-0 text-[#6EB387] transition-transform duration-200 group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
                     </button>
                   ))}
                 </div>
@@ -437,41 +541,51 @@ export function SubjectPage({
       )}
 
       {/* TAB 2: КОНСПЕКТЫ (OBSIDIAN MARKDOWN) */}
-      {tab === 'notes' && (
+      {subjectTab === 'notes' && (
         notes.length === 0 ? (
-          <section className="max-w-2xl space-y-5 py-6 border-b border-[#252522]">
-            <div className="space-y-2">
-              <p className="font-mono text-xs text-[#D89B3C]">Папка пуста</p>
-              <h2 className="text-xl font-medium text-[#ECEAE3]">
-                Конспекты для этой дисциплины пока не добавлены
-              </h2>
-              <p className="text-sm leading-relaxed text-[#8F8D85]">
-                Положите обычные файлы Obsidian (<code className="font-mono text-[#ECEAE3]">.md</code>) в папку{' '}
-                <code className="font-mono text-[#ECEAE3]">notes/{subject.id}/</code> внутри репозитория — они автоматически появятся здесь после сборки сайта в том же дизайне.
+          <section key="notes-empty" className="max-w-2xl space-y-6 py-10 border-b border-[#252522] anim-rise">
+            <div className="space-y-4">
+              <p className="font-mono text-xs text-[#D89B3C]">Лекций пока что еще нет.</p>
+
+              <blockquote
+                key={quoteIndex}
+                className="space-y-2.5 border border-[#252522] bg-[#141412] px-5 py-4 anim-quote-swap"
+              >
+                <p className="text-[17px] leading-relaxed text-[#ECEAE3]">
+                  «{currentQuote.text}»
+                </p>
+                <footer className="font-mono text-xs text-[#8F8D85]">
+                  — {currentQuote.author}
+                </footer>
+              </blockquote>
+
+              <button
+                type="button"
+                onClick={() => setQuoteIndex((prev) => pickRandomQuoteIndex(prev))}
+                className="group inline-flex items-center gap-1.5 font-mono text-xs text-[#8F8D85] hover:text-[#D89B3C] transition-colors cursor-pointer"
+              >
+                <RefreshCw
+                  className="w-3 h-3 transition-transform duration-300 group-hover:rotate-180"
+                  aria-hidden="true"
+                />
+                <span>Другая фраза</span>
+              </button>
+            </div>
+
+            <div className="border-t border-[#252522] pt-5 space-y-2 text-xs leading-relaxed text-[#5F5D57]">
+              <p>
+                Файлы Obsidian (<code className="font-mono text-[#8F8D85]">.md</code>) и чертежи добавляются в папку{' '}
+                <code className="font-mono text-[#8F8D85]">notes/{subject.id}/</code> репозитория — после сборки они автоматически появятся здесь.
               </p>
             </div>
-
-            <div className="border border-[#252522] bg-[#141412] p-4 font-mono text-xs leading-relaxed text-[#8F8D85] space-y-1">
-              <p className="text-[#ECEAE3]">notes/</p>
-              <p className="pl-4 text-[#ECEAE3]">{subject.id}/</p>
-              <p className="pl-8">01 Лекция — Введение.md</p>
-              <p className="pl-8">02 Теоремы.md</p>
-              <p className="pl-8">img/</p>
-              <p className="pl-12">чертеж-1.png</p>
-            </div>
-
-            <p className="text-xs leading-relaxed text-[#5F5D57]">
-              Поддерживаются формулы LaTeX (<code className="font-mono text-[#8F8D85]">$...$</code> и{' '}
-              <code className="font-mono text-[#8F8D85]">$$...$$</code>), таблицы, callouts{' '}
-              <code className="font-mono text-[#8F8D85]">&gt; [!note]</code>, ссылки между заметками{' '}
-              <code className="font-mono text-[#8F8D85]">[[Название]]</code> и вставка чертежей{' '}
-              <code className="font-mono text-[#8F8D85]">![[чертеж-1.png|480]]</code>.
-            </p>
           </section>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)_200px] gap-8 items-start">
+          <div
+            key="notes-list"
+            className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)_200px] gap-8 items-start anim-fade-in"
+          >
             {/* Left sidebar: notes list + search */}
-            <aside aria-label="Список конспектов" className="lg:sticky lg:top-6 space-y-4">
+            <aside aria-label="Список конспектов" className="lg:sticky lg:top-20 space-y-4">
               {/* Mobile toggle */}
               <button
                 type="button"
@@ -486,7 +600,7 @@ export function SubjectPage({
                 )}
               </button>
 
-              <div className={`${mobileListOpen ? 'block' : 'hidden'} lg:block space-y-4`}>
+              <div className={`${mobileListOpen ? 'block anim-fade-in' : 'hidden'} lg:block space-y-4`}>
                 <div className="relative border-b border-[#3A3A35] focus-within:border-[#D89B3C] transition-colors">
                   <Search
                     className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#5F5D57]"
@@ -532,10 +646,10 @@ export function SubjectPage({
                                 <button
                                   type="button"
                                   onClick={() => handleNavigateNote(note.slug)}
-                                  className={`w-full px-2.5 py-1.5 text-left text-[13px] leading-snug transition-colors cursor-pointer border ${
+                                  className={`w-full px-2.5 py-1.5 text-left text-[13px] leading-snug transition-[color,background-color,border-color,transform] duration-150 cursor-pointer border ${
                                     isActive
                                       ? 'border-[#D89B3C]/60 bg-[#161614] text-[#ECEAE3]'
-                                      : 'border-transparent text-[#8F8D85] hover:bg-[#141412] hover:text-[#ECEAE3]'
+                                      : 'border-transparent text-[#8F8D85] hover:bg-[#141412] hover:text-[#ECEAE3] hover:translate-x-0.5'
                                   }`}
                                 >
                                   {note.title}
@@ -554,7 +668,7 @@ export function SubjectPage({
             {/* Center column: active note reader */}
             <div className="min-w-0 space-y-8">
               {!activeNote ? (
-                <div className="space-y-4 border-b border-[#252522] py-10">
+                <div className="space-y-4 border-b border-[#252522] py-10 anim-fade-in">
                   <p className="font-mono text-xs text-[#D89B3C]">Заметка не найдена</p>
                   <p className="text-sm text-[#8F8D85]">
                     Файл по этому адресу отсутствует или был переименован в папке{' '}
@@ -563,14 +677,18 @@ export function SubjectPage({
                   <button
                     type="button"
                     onClick={() => onSelectNoteSlug(notes[0].slug)}
-                    className="border border-[#3A3A35] px-3.5 py-1.5 font-mono text-xs text-[#ECEAE3] hover:border-[#D89B3C] cursor-pointer"
+                    className="border border-[#3A3A35] px-3.5 py-1.5 font-mono text-xs text-[#ECEAE3] hover:border-[#D89B3C] transition-colors cursor-pointer"
                   >
                     Открыть «{notes[0].title}»
                   </button>
                 </div>
               ) : (
-                <>
-                  <div className="space-y-3 border-b border-[#252522] pb-5">
+                <div key={activeNote.slug} className="space-y-8 anim-rise">
+                  <div className="relative space-y-3 pb-5">
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-[#252522] anim-line-draw"
+                    />
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-[#5F5D57]">
                       <span>{activeNote.relativePath}.md</span>
                       {activeNote.frontmatter.date && (
@@ -637,7 +755,10 @@ export function SubjectPage({
                           className="group flex flex-col items-start gap-1 border border-[#252522] px-4 py-3 text-left hover:border-[#3A3A35] hover:bg-[#141412] transition-colors cursor-pointer"
                         >
                           <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#5F5D57]">
-                            <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                            <ArrowLeft
+                              className="w-3 h-3 transition-transform duration-200 group-hover:-translate-x-0.5"
+                              aria-hidden="true"
+                            />
                             <span>Предыдущая</span>
                           </span>
                           <span className="text-sm text-[#ECEAE3] group-hover:text-[#D89B3C] transition-colors">
@@ -656,7 +777,10 @@ export function SubjectPage({
                         >
                           <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#5F5D57]">
                             <span>Следующая</span>
-                            <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                            <ArrowRight
+                              className="w-3 h-3 transition-transform duration-200 group-hover:translate-x-0.5"
+                              aria-hidden="true"
+                            />
                           </span>
                           <span className="text-sm text-[#ECEAE3] group-hover:text-[#D89B3C] transition-colors">
                             {nextNote.title}
@@ -665,14 +789,14 @@ export function SubjectPage({
                       )}
                     </nav>
                   )}
-                </>
+                </div>
               )}
             </div>
 
             {/* Right column: Table of contents (desktop xl+) */}
             <aside
               aria-label="Содержание заметки"
-              className="hidden xl:block sticky top-6 space-y-2.5 border-l border-[#252522] pl-4"
+              className="hidden xl:block sticky top-20 space-y-2.5 border-l border-[#252522] pl-4"
             >
               <p className="font-mono text-[11px] text-[#5F5D57]">Содержание</p>
               {activeNote && activeNote.toc.length > 0 ? (
@@ -682,7 +806,7 @@ export function SubjectPage({
                       <button
                         type="button"
                         onClick={() => handleHeadingJump(item.id)}
-                        className="text-left text-[#8F8D85] hover:text-[#D89B3C] transition-colors cursor-pointer"
+                        className="text-left text-[#8F8D85] hover:text-[#D89B3C] hover:translate-x-0.5 transition-[color,transform] duration-150 cursor-pointer"
                       >
                         {item.text}
                       </button>

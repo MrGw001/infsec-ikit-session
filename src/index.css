@@ -77,6 +77,143 @@
   background: #42423c;
 }
 
+/* Architectural engineering-index motion utilities */
+@keyframes ui-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ui-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ui-drawer-in {
+  from {
+    transform: translateX(32px);
+    opacity: 0.65;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes ui-scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ui-line-draw {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes ui-quote-swap {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ui-edge-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.anim-fade-in {
+  animation: ui-fade-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-rise {
+  animation: ui-rise-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-drawer-in {
+  animation: ui-drawer-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-scale-in {
+  animation: ui-scale-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-quote-swap {
+  animation: ui-quote-swap 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.anim-line-draw {
+  transform-origin: left center;
+  animation: ui-line-draw 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.graph-edge-flow {
+  stroke-dasharray: 6 6;
+  animation: ui-edge-flow 900ms linear infinite;
+}
+
+.anim-stagger > * {
+  animation: ui-rise-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.anim-stagger > *:nth-child(2) {
+  animation-delay: 45ms;
+}
+.anim-stagger > *:nth-child(3) {
+  animation-delay: 90ms;
+}
+.anim-stagger > *:nth-child(4) {
+  animation-delay: 135ms;
+}
+.anim-stagger > *:nth-child(n + 5) {
+  animation-delay: 170ms;
+}
+
+.anim-stagger-fast > * {
+  animation: ui-rise-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.anim-stagger-fast > *:nth-child(2) {
+  animation-delay: 30ms;
+}
+.anim-stagger-fast > *:nth-child(3) {
+  animation-delay: 60ms;
+}
+.anim-stagger-fast > *:nth-child(4) {
+  animation-delay: 90ms;
+}
+.anim-stagger-fast > *:nth-child(5) {
+  animation-delay: 120ms;
+}
+.anim-stagger-fast > *:nth-child(n + 6) {
+  animation-delay: 145ms;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

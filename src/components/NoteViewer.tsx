@@ -511,14 +511,14 @@ export function NoteViewer({
           role="dialog"
           aria-modal="true"
           aria-label="Просмотр изображения"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 anim-fade-in"
           onClick={() => setLightbox(null)}
         >
           <button
             type="button"
             onClick={() => setLightbox(null)}
             aria-label="Закрыть изображение"
-            className="fixed top-4 right-4 inline-flex h-9 w-9 items-center justify-center border border-[#3A3A35] bg-[#0F0F0E] text-[#ECEAE3] hover:border-[#D89B3C] cursor-pointer"
+            className="fixed top-4 right-4 inline-flex h-9 w-9 items-center justify-center border border-[#3A3A35] bg-[#0F0F0E] text-[#ECEAE3] hover:border-[#D89B3C] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -526,7 +526,7 @@ export function NoteViewer({
             src={lightbox.src}
             alt={lightbox.alt}
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] max-w-[95vw] object-contain border border-[#252522] bg-[#0F0F0E]"
+            className="max-h-[90vh] max-w-[95vw] object-contain border border-[#252522] bg-[#0F0F0E] anim-scale-in"
           />
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import type { NavTab } from '../types';
 
@@ -8,6 +8,7 @@ interface HeaderProps {
   onSelectTab: (tab: NavTab) => void;
   onOpenAdmin: () => void;
   isAdminRoute: boolean;
+  isSubjectRoute?: boolean;
 }
 
 const NAV_ITEMS: { id: NavTab; label: string }[] = [
@@ -22,8 +23,40 @@ export function Header({
   onSelectTab,
   onOpenAdmin,
   isAdminRoute,
+  isSubjectRoute = false,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const navRef = useRef<HTMLElement | null>(null);
+  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [indicator, setIndicator] = useState<{ left: number; width: number; visible: boolean }>({
+    left: 0,
+    width: 0,
+    visible: false,
+  });
+
+  const activeNavId: NavTab | null = isAdminRoute || isSubjectRoute ? null : activeTab;
+
+  useLayoutEffect(() => {
+    const updateIndicator = () => {
+      const navEl = navRef.current;
+      const activeEl = activeNavId ? itemRefs.current[activeNavId] : null;
+      if (!navEl || !activeEl) {
+        setIndicator((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+        return;
+      }
+      const navRect = navEl.getBoundingClientRect();
+      const btnRect = activeEl.getBoundingClientRect();
+      setIndicator({
+        left: btnRect.left - navRect.left,
+        width: btnRect.width,
+        visible: true,
+      });
+    };
+
+    updateIndicator();
+    window.addEventListener('resize', updateIndicator);
+    return () => window.removeEventListener('resize', updateIndicator);
+  }, [activeNavId, wordmark]);
 
   const handleNavClick = (tab: NavTab) => {
     onSelectTab(tab);
@@ -42,16 +75,20 @@ export function Header({
           {wordmark}
         </button>
 
-        {/* Zone 2: Minimal single-line nav links */}
+        {/* Zone 2: Minimal single-line nav links with sliding hairline indicator */}
         <nav
+          ref={navRef}
           aria-label="Основная навигация"
-          className="hidden md:flex items-center gap-7 text-[13px]"
+          className="relative hidden md:flex items-center gap-7 text-[13px] h-full"
         >
           {NAV_ITEMS.map((item) => {
-            const isActive = !isAdminRoute && activeTab === item.id;
+            const isActive = activeNavId === item.id;
             return (
               <button
                 key={item.id}
+                ref={(el) => {
+                  itemRefs.current[item.id] = el;
+                }}
                 type="button"
                 onClick={() => handleNavClick(item.id)}
                 className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
@@ -61,15 +98,19 @@ export function Header({
                 }`}
               >
                 {item.label}
-                <span
-                  aria-hidden="true"
-                  className={`absolute inset-x-0 -bottom-[15px] h-[1px] bg-[#D89B3C] transition-opacity ${
-                    isActive ? 'opacity-100' : 'opacity-0'
-                  }`}
-                />
               </button>
             );
           })}
+
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0 h-[1.5px] bg-[#D89B3C] transition-[transform,width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{
+              width: `${indicator.width}px`,
+              transform: `translateX(${indicator.left}px)`,
+              opacity: indicator.visible ? 1 : 0,
+            }}
+          />
         </nav>
 
         {/* Zone 3: Admin route link (+ mobile toggle) */}
@@ -91,7 +132,7 @@ export function Header({
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? 'Закрыть меню' : 'Открыть меню'}
             aria-expanded={mobileMenuOpen}
-            className="md:hidden inline-flex h-8 w-8 items-center justify-center border border-[#252522] text-[#8F8D85] hover:text-[#ECEAE3] cursor-pointer"
+            className="md:hidden inline-flex h-8 w-8 items-center justify-center border border-[#252522] text-[#8F8D85] hover:text-[#ECEAE3] transition-colors cursor-pointer"
           >
             {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
@@ -101,17 +142,17 @@ export function Header({
       {mobileMenuOpen && (
         <nav
           aria-label="Мобильная навигация"
-          className="md:hidden border-t border-[#252522] bg-[#0F0F0E] px-4 py-2"
+          className="md:hidden border-t border-[#252522] bg-[#0F0F0E] px-4 py-2 anim-fade-in"
         >
           {NAV_ITEMS.map((item) => {
-            const isActive = !isAdminRoute && activeTab === item.id;
+            const isActive = activeNavId === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => handleNavClick(item.id)}
-                className={`flex w-full items-center justify-between border-b border-[#1E1E1B] py-2.5 text-left text-sm last:border-b-0 cursor-pointer ${
-                  isActive ? 'text-[#D89B3C]' : 'text-[#8F8D85]'
+                className={`flex w-full items-center justify-between border-b border-[#1E1E1B] py-2.5 text-left text-sm last:border-b-0 transition-colors cursor-pointer ${
+                  isActive ? 'text-[#D89B3C]' : 'text-[#8F8D85] hover:text-[#ECEAE3]'
                 }`}
               >
                 <span>{item.label}</span>

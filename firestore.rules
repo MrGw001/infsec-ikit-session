@@ -1,0 +1,259 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything not explicitly allowed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Reusable helpers
+    // ------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSubjectId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 64 && id.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isOptionalUrl(val) {
+      return val is string && val.size() <= 300 && (
+        val == '' || val.matches('^https?://.+')
+      );
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'egzhak20@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidStringList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 120));
+    }
+
+    // ------------------------------------------------------------------
+    // Entity validators (no DB reads, no existing()/diff())
+    // ------------------------------------------------------------------
+    function isValidHubSettings(data) {
+      return data.keys().hasAll([
+          'wordmark',
+          'title',
+          'specialty',
+          'faculty',
+          'description',
+          'repoUrl',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'wordmark',
+          'title',
+          'specialty',
+          'faculty',
+          'description',
+          'repoUrl',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.wordmark is string && data.wordmark.size() >= 1 && data.wordmark.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.specialty is string && data.specialty.size() <= 160
+        && data.faculty is string && data.faculty.size() <= 160
+        && data.description is string && data.description.size() <= 600
+        && isOptionalUrl(data.repoUrl)
+        && data.updatedAt is timestamp && data.updatedAt == request.time
+        && data.updatedBy is string && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidSubject(data, docId) {
+      return data.keys().hasAll([
+          'id',
+          'code',
+          'title',
+          'shortTitle',
+          'year',
+          'semester',
+          'assessment',
+          'status',
+          'teacher',
+          'difficulty',
+          'examNotes',
+          'ecoursesUrl',
+          'quartzUrl',
+          'repoUrl',
+          'ticketsUrl',
+          'summary',
+          'topics',
+          'prerequisites',
+          'createdAt',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'code',
+          'title',
+          'shortTitle',
+          'year',
+          'semester',
+          'assessment',
+          'status',
+          'teacher',
+          'difficulty',
+          'examNotes',
+          'ecoursesUrl',
+          'quartzUrl',
+          'repoUrl',
+          'ticketsUrl',
+          'summary',
+          'topics',
+          'prerequisites',
+          'createdAt',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.id is string && data.id == docId && isValidSubjectId(data.id)
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 24
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.shortTitle is string && data.shortTitle.size() >= 1 && data.shortTitle.size() <= 40
+        && data.year is int && data.year >= 1 && data.year <= 6
+        && data.semester is int && data.semester >= 1 && data.semester <= 12
+        && data.assessment in ['Экзамен', 'Зачет', 'Курсовая работа']
+        && data.status in ['ready', 'in-progress', 'planned']
+        && data.teacher is string && data.teacher.size() <= 160
+        && data.difficulty is string && data.difficulty.size() <= 80
+        && data.examNotes is string && data.examNotes.size() <= 1000
+        && isOptionalUrl(data.ecoursesUrl)
+        && isOptionalUrl(data.quartzUrl)
+        && isOptionalUrl(data.repoUrl)
+        && isOptionalUrl(data.ticketsUrl)
+        && data.summary is string && data.summary.size() <= 1000
+        && isValidStringList(data.topics, 25)
+        && isValidStringList(data.prerequisites, 20)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time
+        && data.updatedBy is string && data.updatedBy == request.auth.uid;
+    }
+
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'addedAt', 'addedBy'])
+        && data.keys().hasOnly(['uid', 'email', 'addedAt', 'addedBy'])
+        && data.uid is string && data.uid == uid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.addedAt is timestamp
+        && data.addedBy is string && data.addedBy == request.auth.uid;
+    }
+
+    // ------------------------------------------------------------------
+    // /config/hub — public read, verified admin write
+    // ------------------------------------------------------------------
+    match /config/{configId} {
+      allow get: if configId == 'hub';
+      allow list: if false;
+      allow create: if isSignedIn()
+        && configId == 'hub'
+        && isValidHubSettings(incoming())
+        && isAdmin();
+      allow update: if isSignedIn()
+        && configId == 'hub'
+        && isValidHubSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'wordmark',
+          'title',
+          'specialty',
+          'faculty',
+          'description',
+          'repoUrl',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // /subjects/{subjectId} — public curriculum catalog, admin-only write
+    // ------------------------------------------------------------------
+    match /subjects/{subjectId} {
+      allow get: if isValidSubjectId(subjectId);
+      allow list: if resource.data.year >= 1 && resource.data.year <= 6;
+      allow create: if isSignedIn()
+        && isValidSubjectId(subjectId)
+        && isValidSubject(incoming(), subjectId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidSubjectId(subjectId)
+        && isValidSubject(incoming(), subjectId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'code',
+          'title',
+          'shortTitle',
+          'year',
+          'semester',
+          'assessment',
+          'status',
+          'teacher',
+          'difficulty',
+          'examNotes',
+          'ecoursesUrl',
+          'quartzUrl',
+          'repoUrl',
+          'ticketsUrl',
+          'summary',
+          'topics',
+          'prerequisites',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && isAdmin();
+      allow delete: if isSignedIn()
+        && isValidSubjectId(subjectId)
+        && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // /admins/{uid} — strictly private RBAC roster
+    // ------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isSignedIn() && isAdmin() && resource.data.uid is string;
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isValidAdminRecord(incoming(), uid)
+        && incoming().addedAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(uid)
+        && isAdmin();
+    }
+  }
+}

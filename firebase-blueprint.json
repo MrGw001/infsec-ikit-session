@@ -1,0 +1,246 @@
+{
+  "entities": {
+    "HubSettings": {
+      "title": "HubSettings",
+      "description": "Public metadata and settings for the university notes hub (title, specialty, faculty, optional repo URL).",
+      "type": "object",
+      "properties": {
+        "wordmark": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Short single-line header wordmark."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Main display title on the hub index."
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Academic specialty code and name (empty string allowed before setup)."
+        },
+        "faculty": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "University or faculty label (empty string allowed before setup)."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600,
+          "description": "Short plain-language intro paragraph."
+        },
+        "repoUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional GitHub repository URL; empty string hides the link."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last settings update."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who updated the settings."
+        }
+      },
+      "required": [
+        "wordmark",
+        "title",
+        "specialty",
+        "faculty",
+        "description",
+        "repoUrl",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "A university course entry pointing to a Quartz GitHub Pages site with curriculum prerequisites.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$",
+          "description": "Unique slug identifier matching document ID."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Short curriculum code."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full subject title."
+        },
+        "shortTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Compact label used inside the dependency graph node."
+        },
+        "year": {
+          "type": "integer",
+          "description": "Academic year from 1 to 6."
+        },
+        "semester": {
+          "type": "integer",
+          "description": "Cumulative semester number from 1 to 12."
+        },
+        "assessment": {
+          "type": "string",
+          "enum": ["Экзамен", "Зачет", "Курсовая работа"],
+          "description": "Final assessment type."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ready", "in-progress", "planned"],
+          "description": "Readiness status of the Quartz notes."
+        },
+        "teacher": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Course instructor name(s)."
+        },
+        "difficulty": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Free-text difficulty note entered by the author."
+        },
+        "examNotes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Brief notes about how the exam/credit/coursework is graded."
+        },
+        "ecoursesUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional URL to the course page on e-courses."
+        },
+        "quartzUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional URL to published Quartz site."
+        },
+        "repoUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional URL to subject GitHub repository."
+        },
+        "ticketsUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional URL to exam tickets page."
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Short description of the course contents."
+        },
+        "topics": {
+          "type": "array",
+          "description": "Bounded list (max 25) of key topics for search and overview."
+        },
+        "prerequisites": {
+          "type": "array",
+          "description": "Bounded list (max 20) of prerequisite subject IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last edit."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who last modified this subject."
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "title",
+        "shortTitle",
+        "year",
+        "semester",
+        "assessment",
+        "status",
+        "teacher",
+        "difficulty",
+        "examNotes",
+        "ecoursesUrl",
+        "quartzUrl",
+        "repoUrl",
+        "ticketsUrl",
+        "summary",
+        "topics",
+        "prerequisites",
+        "createdAt",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Document granting verified users administrator access to the hub.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Email address for admin reference (strictly private)."
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when granted."
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the admin who granted access."
+        }
+      },
+      "required": ["uid", "email", "addedAt", "addedBy"]
+    }
+  },
+  "firestore": {
+    "/config/hub": {
+      "schema": { "$ref": "#/entities/HubSettings" },
+      "description": "Singleton public configuration document for hub title, specialty, faculty, and optional repo link."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Publicly readable catalog of university subjects; strictly writable only by verified admins."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Private admin RBAC roster. Users can only read their own record; only admins can list or modify."
+    }
+  }
+}
